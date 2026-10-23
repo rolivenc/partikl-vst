@@ -16,10 +16,20 @@ jobs:
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release
       - name: Build VST3 + tests
         run: cmake --build build --config Release --target PARTIKL_VST3 PartiklTests --parallel
-      - name: Run DSP tests
-        shell: bash
-        run: find build -name "PartiklTests*" -type f -perm -u+x | head -1 | xargs -I{} {}
+      # Upload the plugin BEFORE the tests, so a test problem never hides the build
       - uses: actions/upload-artifact@v4
         with:
           name: PARTIKL-VST3-${{ runner.os }}
           path: build/PARTIKL_artefacts/Release/VST3/
+          if-no-files-found: error
+      - name: Run DSP tests
+        shell: bash
+        run: |
+          exe=$(find build -type f \( -name PartiklTests -o -name PartiklTests.exe \) -not -path "*/CMakeFiles/*" | head -1)
+          if [ -z "$exe" ]; then
+            echo "::error::PartiklTests executable not found. Candidates:"
+            find build -name "PartiklTests*" -not -path "*/CMakeFiles/*" | head -20
+            exit 1
+          fi
+          echo "Running $exe"
+          "$exe"
