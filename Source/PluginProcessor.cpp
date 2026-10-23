@@ -1,0 +1,295 @@
+#include "PluginProcessor.h"
+#include "PluginEditor.h"
+#include "UI/ParamWatch.h"
+
+using namespace juce;
+
+static StringArray chordNames()
+{
+    StringArray a;
+    for (int i = 0; i < ht::numChords; ++i) a.add (ht::chordTable[i].name);
+    return a;
+}
+
+AudioProcessorValueTreeState::ParameterLayout PartiklAudioProcessor::createLayout()
+{
+    std::vector<std::unique_ptr<RangedAudioParameter>> p;
+    const auto pct = [] (float v, int) { return String (juce::roundToInt (v)) + " %"; };
+    const auto hz  = [] (float v, int) { return v >= 1000.0f ? String (v / 1000.0f, 2) + " kHz" : String (juce::roundToInt (v)) + " Hz"; };
+    const auto pctParam = [&] (const char* id, const char* name, float def)
+    {
+        p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { id, 1 }, name, NormalisableRange<float> (0.0f, 100.0f, 0.1f), def,
+                     AudioParameterFloatAttributes().withStringFromValueFunction (pct)));
+    };
+
+    // --- tuning ---
+    pctParam (ParamID::depth, "Depth", 60.0f);
+    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { ParamID::range, 1 }, "Range",
+                 NormalisableRange<float> (25.0f, 600.0f, 1.0f, 0.6f), 600.0f,
+                 AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return v >= 599.0f ? String ("Full") : String (juce::roundToInt (v)) + " ct"; })));
+    pctParam (ParamID::focus, "Focus", 100.0f);      // 100% = tune every bin, lower = only the strong tonal peaks
+    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { ParamID::spread, 1 }, "Spread",
+                 NormalisableRange<float> (0.0f, 100.0f, 0.1f, 0.7f), 20.0f,
+                 AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (juce::roundToInt (v)) + " ct"; })));
+    pctParam (ParamID::envelope, "Envelope", 50.0f);
+    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { ParamID::tone, 1 }, "Tone",
+                 NormalisableRange<float> (-6.0f, 6.0f, 0.1f), -1.5f,
+                 AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (v, 1) + " dB/o"; })));
+    pctParam (ParamID::ring, "Ring", 0.0f);
+
+    // --- shimmer (partial grains) ---
+    pctParam (ParamID::grain, "Shimmer", 0.0f);
+    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { ParamID::grainSize, 1 }, "Grain Size",
+                 NormalisableRange<float> (10.0f, 600.0f, 1.0f, 0.5f), 120.0f,
+                 AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (juce::roundToInt (v)) + " ms"; })));
+    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { ParamID::grainDens, 1 }, "Grain Density",
+                 NormalisableRange<float> (1.0f, 120.0f, 0.1f, 0.5f), 24.0f,
+                 AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (juce::roundToInt (v)) + " /s"; })));
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { ParamID::grainPitch, 1 }, "Grain Pitch",
+                 StringArray { "Same", "Oct Up", "Oct +/-", "Climb", "Shimmer" }, 4));
+
+    // --- key / chord / window / band ---
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { ParamID::key, 1 }, "Key",
+                 StringArray { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" }, 0));
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { ParamID::chord, 1 }, "Chord", chordNames(), ht::chordChromatic));
+    p.push_back (std::make_unique<AudioParameterBool> (ParameterID { ParamID::custom, 1 }, "Custom Chord", false));
+    p.push_back (std::make_unique<AudioParameterInt> (ParameterID { ParamID::customNotes, 1 }, "Custom Notes", 1, 4095, (int) ht::bits (0, 4, 7),
+                 AudioParameterIntAttributes().withAutomatable (false)));
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { ParamID::window, 1 }, "Window", StringArray { "512", "1024", "2048", "4096" }, 1));
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { ParamID::quality, 2 }, "Quality",
+                 StringArray { "Zero Latency", "High Quality" }, 0));
+
+    NormalisableRange<float> freqRange (20.0f, 20000.0f, 1.0f);
+    freqRange.setSkewForCentre (1000.0f);
+    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { ParamID::lowCut, 1 }, "Low Cut", freqRange, 80.0f,
+                 AudioParameterFloatAttributes().withStringFromValueFunction (hz)));
+    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { ParamID::highCut, 1 }, "High Cut", freqRange, 12000.0f,
+                 AudioParameterFloatAttributes().withStringFromValueFunction (hz)));
+
+    // --- output ---
+    pctParam (ParamID::mix, "Mix", 100.0f);
+    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { ParamID::output, 1 }, "Output",
+                 NormalisableRange<float> (-24.0f, 12.0f, 0.1f), 0.0f,
+                 AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (v, 1) + " dB"; })));
+
+    // --- delay (linked to the shimmer grains) ---
+    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { ParamID::dTime, 2 }, "Delay Time",
+                 NormalisableRange<float> (10.0f, 1500.0f, 1.0f, 0.45f), 375.0f,
+                 AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (juce::roundToInt (v)) + " ms"; })));
+    p.push_back (std::make_unique<AudioParameterBool> (ParameterID { ParamID::dSync, 2 }, "Delay Sync", false));
+    {
+        StringArray divs; for (int i = 0; i < numDelayDivs; ++i) divs.add (delayDivNames[i]);
+        p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { ParamID::dDiv, 2 }, "Delay Rate", divs, 7));
+    }
+    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { ParamID::dFeedback, 2 }, "Delay Feedback",
+                 NormalisableRange<float> (0.0f, 95.0f, 0.1f), 40.0f, AudioParameterFloatAttributes().withStringFromValueFunction (pct)));
+    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { ParamID::dTone, 2 }, "Delay Tone",
+                 NormalisableRange<float> (-100.0f, 100.0f, 0.1f), -30.0f,
+                 AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return v < -2.0f ? "LP " + String (juce::roundToInt (-v)) : v > 2.0f ? "HP " + String (juce::roundToInt (v)) : String ("Flat"); })));
+    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { ParamID::dWidth, 2 }, "Delay Width",
+                 NormalisableRange<float> (0.0f, 100.0f, 0.1f), 50.0f, AudioParameterFloatAttributes().withStringFromValueFunction (pct)));
+    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { ParamID::dMix, 2 }, "Delay Mix",
+                 NormalisableRange<float> (0.0f, 100.0f, 0.1f), 0.0f, AudioParameterFloatAttributes().withStringFromValueFunction (pct)));
+    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { ParamID::dFeed, 2 }, "Delay Feed",
+                 NormalisableRange<float> (0.0f, 100.0f, 0.1f), 0.0f, AudioParameterFloatAttributes().withStringFromValueFunction (pct)));
+
+    return { p.begin(), p.end() };
+}
+
+PartiklAudioProcessor::PartiklAudioProcessor()
+    : AudioProcessor (BusesProperties()
+                        .withInput  ("Input",  AudioChannelSet::stereo(), true)
+                        .withOutput ("Output", AudioChannelSet::stereo(), true)),
+      apvts (*this, nullptr, "STATE", createLayout())
+{
+    const auto raw = [this] (const char* id) { return apvts.getRawParameterValue (id); };
+    pDepth = raw (ParamID::depth);  pRange = raw (ParamID::range);  pFocus = raw (ParamID::focus);  pSpread = raw (ParamID::spread);
+    pEnv = raw (ParamID::envelope); pTone = raw (ParamID::tone);    pRing = raw (ParamID::ring);    pGrain = raw (ParamID::grain);
+    pGrainSize = raw (ParamID::grainSize); pGrainDens = raw (ParamID::grainDens); pGrainPitch = raw (ParamID::grainPitch);
+    pKey = raw (ParamID::key); pChord = raw (ParamID::chord); pCustom = raw (ParamID::custom); pCustomNotes = raw (ParamID::customNotes); pWindow = raw (ParamID::window); pQuality = raw (ParamID::quality);
+    pLow = raw (ParamID::lowCut); pHigh = raw (ParamID::highCut); pMix = raw (ParamID::mix); pOut = raw (ParamID::output);
+    pDTime = raw (ParamID::dTime); pDSync = raw (ParamID::dSync); pDDiv = raw (ParamID::dDiv); pDFb = raw (ParamID::dFeedback);
+    pDTone = raw (ParamID::dTone); pDWidth = raw (ParamID::dWidth); pDMix = raw (ParamID::dMix); pDFeed = raw (ParamID::dFeed);
+
+    apvts.state.setProperty ("stateVer", stateVersion, nullptr);
+
+    engines[0].setPublishVisualData (true);
+    engines[0].setGrainSeed (0x1111);
+    engines[1].setGrainSeed (0x2222);          // decorrelated shimmer = natural stereo width
+    setLatencySamples (reportedLatency());
+}
+
+int PartiklAudioProcessor::reportedLatency() const noexcept
+{
+    return pQuality->load() > 0.5f ? engines[0].getLatencySamples() : 0;   // zero-latency mode keeps the dry path live
+}
+
+bool PartiklAudioProcessor::isBusesLayoutSupported (const BusesLayout& l) const
+{
+    const auto in = l.getMainInputChannelSet(), out = l.getMainOutputChannelSet();
+    return in == out && (out == AudioChannelSet::mono() || out == AudioChannelSet::stereo());
+}
+
+EngineParams PartiklAudioProcessor::readParams() const
+{
+    EngineParams e;
+    e.depth        = pDepth->load() * 0.01f;
+    e.rangeCents   = pRange->load();
+    e.focus        = 1.0f - pFocus->load() * 0.01f;          // knob: 100% = every bin  ->  engine: 0 = every bin
+    e.spreadCents  = pSpread->load();
+    e.envelope     = pEnv->load() * 0.01f;
+    e.toneDbPerOct = pTone->load();
+    e.ring         = pRing->load() * 0.01f;
+    e.grainAmount  = pGrain->load() * 0.01f;
+    e.grainSizeMs  = pGrainSize->load();
+    e.grainDensity = pGrainDens->load();
+    e.grainMode    = (int) pGrainPitch->load();
+    e.root         = (int) pKey->load();
+    e.chord        = jlimit (0, ht::numChords - 1, (int) pChord->load());
+    e.customOn     = pCustom->load() > 0.5f;
+    e.customMask   = jlimit (1, 4095, (int) pCustomNotes->load());
+    e.lowCutHz     = pLow->load();
+    e.highCutHz    = jmax (pLow->load(), pHigh->load());
+    e.cutOutside   = false;                      // outside the band always bypasses (dry)
+    e.zeroLatency  = pQuality->load() < 0.5f;
+    e.mix          = e.zeroLatency ? 1.0f : pMix->load() * 0.01f;   // HQ: blends tuned layer vs dry inside the spectral frame (latency-exact)
+    return e;
+}
+
+void PartiklAudioProcessor::prepareToPlay (double sampleRate, int)
+{
+    const int wi = (int) pWindow->load();
+    for (auto& e : engines) { e.prepare (sampleRate); e.setWindowSizeIndex (wi); }
+    delay.prepare (sampleRate);
+    for (auto& d : duck) d.prepare (sampleRate);
+    duckGain.reset (sampleRate, 0.02);
+    duckGain.setCurrentAndTargetValue (0.0f);
+    delayWasOn = false;
+    outGain.reset (sampleRate, 0.03);
+    outGain.setCurrentAndTargetValue (Decibels::decibelsToGain (pOut->load()));
+    setLatencySamples (reportedLatency());
+}
+
+void PartiklAudioProcessor::handleAsyncUpdate() { setLatencySamples (pendingLatency.load()); }
+
+void PartiklAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer&)
+{
+    ScopedNoDenormals noDenormals;
+    const int numCh = jmin (buffer.getNumChannels(), (int) engines.size());
+    const int numSamples = buffer.getNumSamples();
+    if (numCh < 1) return;
+
+    const int wi = (int) pWindow->load();
+    if (wi != engines[0].getWindowSizeIndex())
+    {
+        for (auto& e : engines) e.setWindowSizeIndex (wi);
+        for (auto& d : duck) d.reset();
+    }
+    if (reportedLatency() != getLatencySamples())
+    {
+        pendingLatency.store (reportedLatency());
+        triggerAsyncUpdate();
+    }
+
+    const auto params = readParams();
+    const bool zl = params.zeroLatency;
+    if (zl != lastZl) { for (auto& e : engines) e.reset(); for (auto& d : duck) d.reset(); lastZl = zl; }
+    for (auto& d : duck) d.setBand (params.lowCutHz, params.highCutHz);
+    duckGain.setTargetValue ((1.0f - std::cos (params.depth * 1.5707963f)) * (1.0f - 0.75f * params.focus));
+    for (int ch = 0; ch < numCh; ++ch) engines[(size_t) ch].setParams (params);
+
+    // ---- delay setup (free ms or host-tempo synced) ----
+    if (auto* ph = getPlayHead())
+        if (auto pos = ph->getPosition())
+            if (auto b = pos->getBpm())
+                if (*b > 20.0 && *b < 400.0) bpm = *b;
+
+    StereoDelay::Params dp;
+    dp.timeMs   = pDSync->load() > 0.5f ? (float) (60000.0 / bpm) * delayDivBeats[jlimit (0, numDelayDivs - 1, (int) pDDiv->load())]
+                                        : pDTime->load();
+    dp.feedback = pDFb->load() * 0.01f;
+    dp.tone     = pDTone->load() * 0.01f;
+    dp.width    = pDWidth->load() * 0.01f;
+    delay.setParams (dp);
+
+    const float dMix = pDMix->load() * 0.01f, feed = pDFeed->load() * 0.01f, mixAmt = pMix->load() * 0.01f;
+    const bool delayOn = dMix > 0.001f;
+    if (! delayOn && delayWasOn) { delay.reset(); delayWasOn = false; }
+    if (delayOn) delayWasOn = true;
+
+    outGain.setTargetValue (Decibels::decibelsToGain (pOut->load()));
+
+    float* L = buffer.getWritePointer (0);
+    float* R = numCh > 1 ? buffer.getWritePointer (1) : nullptr;
+
+    for (int i = 0; i < numSamples; ++i)
+    {
+        const float dryL = L[i], dryR = R ? R[i] : 0.0f;
+        float mL = engines[0].processSample (dryL);
+        const float gL = engines[0].getGrainOutput();
+        float mR = mL, gR = gL;
+        if (R) { mR = engines[1].processSample (dryR); gR = engines[1].getGrainOutput(); }
+        if (zl)
+        {
+            // engine output is the tuned layer only; the live dry signal is ducked in the time domain (0 latency)
+            const float dk = duckGain.getNextValue();
+            mL = dryL + mixAmt * (mL - dk * duck[0].midBand (dryL));
+            mR = R ? dryR + mixAmt * (mR - dk * duck[1].midBand (dryR)) : mL;
+        }
+
+        // Mix already acts on the tuned layer inside the engine; here it also scales the shimmer grains
+        float oL = mL + mixAmt * gL, oR = mR + mixAmt * gR;
+        if (delayOn)
+        {
+            float dl, dr;
+            delay.process (mixAmt * gL + feed * mL, mixAmt * gR + feed * mR, dl, dr);
+            oL += dMix * dl; oR += dMix * dr;
+        }
+        const float g = outGain.getNextValue();
+        L[i] = oL * g;
+        if (R) R[i] = oR * g;
+    }
+}
+
+AudioProcessorEditor* PartiklAudioProcessor::createEditor() { return new PartiklAudioProcessorEditor (*this); }
+
+void PartiklAudioProcessor::getStateInformation (MemoryBlock& dest)
+{
+    if (auto xml = apvts.copyState().createXml())
+        copyXmlToBinary (*xml, dest);
+}
+
+void PartiklAudioProcessor::setStateInformation (const void* data, int size)
+{
+    if (auto xml = getXmlFromBinary (data, size))
+        if (xml->hasTagName (apvts.state.getType()))
+        {
+            ParamWatch::suppressFor (1500);
+            auto vt = ValueTree::fromXml (*xml);
+            migrateState (vt);
+            apvts.replaceState (vt);
+        }
+}
+
+// Older sessions: Focus was 0% = every bin (now 100%), and chords were stored by their index in the old table.
+void PartiklAudioProcessor::migrateState (ValueTree& state)
+{
+    if ((int) state.getProperty ("stateVer", 1) < 2)
+    {
+        for (auto child : state)
+        {
+            const auto id = child.getProperty ("id").toString();
+            if (id == ParamID::focus)
+                child.setProperty ("value", 100.0 - (double) child.getProperty ("value", 0.0), nullptr);
+            else if (id == ParamID::chord)
+            {
+                const int old = roundToInt ((double) child.getProperty ("value", 0.0));
+                const int now = old >= 0 && old < ht::numLegacyChords ? ht::findChord (ht::legacyChordNames[old]) : -1;
+                child.setProperty ("value", (double) (now >= 0 ? now : ht::chordMajor), nullptr);
+            }
+        }
+    }
+    state.setProperty ("stateVer", stateVersion, nullptr);
+}
+
+AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new PartiklAudioProcessor(); }
