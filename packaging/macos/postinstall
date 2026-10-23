@@ -1,0 +1,15 @@
+#!/bin/bash
+# Runs as root after the PARTIKL package is installed: make the preset folders in the logged-in
+# user's Documents and copy in the factory presets. Never fails the install.
+U=$(stat -f%Su /dev/console 2>/dev/null)
+if [ -z "$U" ] || [ "$U" = "root" ] || [ "$U" = "_mbsetupuser" ]; then exit 0; fi
+H=$(dscl . -read "/Users/$U" NFSHomeDirectory 2>/dev/null | awk '{print $2}')
+[ -d "$H" ] || exit 0
+P="$H/Documents/Soundkiller/PARTIKL/Presets"
+mkdir -p "$P/Factory" "$P/User" || exit 0
+SRC="/Library/Application Support/Soundkiller/PARTIKL/Factory Presets"
+if [ -d "$SRC" ]; then
+  cp -f "$SRC"/*.partikl "$P/Factory/" 2>/dev/null || true
+fi
+chown -R "$U":staff "$H/Documents/Soundkiller" 2>/dev/null || true
+exit 0

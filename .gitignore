@@ -3,3 +3,4 @@ build-*/
 .backup-*/
 *.bak
 .DS_Store
+dist/

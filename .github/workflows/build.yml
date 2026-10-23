@@ -12,6 +12,10 @@ jobs:
       - name: Linux deps
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev libx11-dev libxcomposite-dev libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev libxrender-dev libfreetype-dev libfontconfig1-dev libgl1-mesa-dev
+      - name: Version
+        id: ver
+        shell: bash
+        run: echo "v=$(sed -n 's/^project(PARTIKL VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)" >> "$GITHUB_OUTPUT"
       - name: Configure
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release
       - name: Build VST3 + tests
@@ -22,6 +26,26 @@ jobs:
           name: PARTIKL-VST3-${{ runner.os }}
           path: build/PARTIKL_artefacts/Release/VST3/
           if-no-files-found: error
+
+      # ---- installers ----
+      - name: Windows installer (Inno Setup)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          & $iscc "/DAppVersion=${{ steps.ver.outputs.v }}" packaging\windows\PARTIKL.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: macOS installer (.pkg)
+        if: runner.os == 'macOS'
+        run: packaging/macos/build_pkg.sh "${{ steps.ver.outputs.v }}"
+      - uses: actions/upload-artifact@v4
+        if: runner.os != 'Linux'
+        with:
+          name: PARTIKL-Installer-${{ runner.os }}
+          path: dist/
+          if-no-files-found: error
+
       - name: Run DSP tests
         shell: bash
         run: |

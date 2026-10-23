@@ -76,6 +76,8 @@ public:
     // GUI-only settings kept in the saved state (not automatable)
     juce::String getPresetName() const        { return apvts.state.getProperty ("preset", "Init").toString(); }
     void setPresetName (const juce::String& n) { apvts.state.setProperty ("preset", n, nullptr); }
+    juce::String getPresetAuthor() const        { return apvts.state.getProperty ("presetAuthor", "").toString(); }
+    void setPresetAuthor (const juce::String& a) { apvts.state.setProperty ("presetAuthor", a, nullptr); }
     float getUiScale() const                  { return juce::jlimit (0.6f, 2.0f, (float) (double) apvts.state.getProperty ("uiScale", 1.0)); }
     void setUiScale (float s)                 { apvts.state.setProperty ("uiScale", (double) s, nullptr); }
     bool getAdvancedOpen() const              { return (bool) apvts.state.getProperty ("advOpen", false); }

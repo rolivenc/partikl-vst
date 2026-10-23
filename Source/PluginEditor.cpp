@@ -60,7 +60,7 @@ EditorContent::EditorContent (PartiklAudioProcessor& p)
     tagHint (view, "SPECTRUM - the dots are the partials. Drag the grips at the bottom edge to set the Low / High cut; outside the band stays untouched.");
 
     addAndMakeVisible (keyBtn);    tagHint (keyBtn, "KEY / CHORD - root note, Chromatic, Major / Minor / Extra chords and scales, or build your own Custom chord.");
-    addAndMakeVisible (presetBtn); tagHint (presetBtn, "PRESETS - they store knobs only: key, chord, window and quality never change when you switch presets.");
+    addAndMakeVisible (presetBtn); tagHint (presetBtn, "PRESETS - knobs only (key, chord, window and quality stay). Saved in Documents / Soundkiller / PARTIKL / Presets.");
     addAndMakeVisible (prevPreset); addAndMakeVisible (nextPreset);
     tagHint (prevPreset, "Previous preset");  tagHint (nextPreset, "Next preset");
     prevPreset.onClick = [this] { stepPreset (-1); };
@@ -265,17 +265,22 @@ void EditorContent::refreshLabels()
     else txt = String (ht::noteNames[jlimit (0, 11, root)]) + "  " + ht::chordTable[chord].name;
     keyBtn.setValueText (txt);
     keyBtn.setDot (custom ? Theme::specHigh : chord == ht::chordChromatic ? Theme::specMid : Theme::specLow);
-    presetBtn.setValueText (proc.getPresetName());
+    presetBtn.setValueText (PresetManager::displayName (proc.getPresetName(), proc.getPresetAuthor()));
 }
 
 void EditorContent::stepPreset (int dir)
 {
-    const auto names = PresetManager::allNames();
-    if (names.isEmpty()) return;
-    int i = names.indexOf (proc.getPresetName());
-    i = i < 0 ? (dir > 0 ? 0 : names.size() - 1) : (i + dir + names.size()) % names.size();
-    PresetManager::loadByName (proc.apvts, names[i]);
-    proc.setPresetName (names[i]);
+    const auto presets = PresetManager::all();
+    const int n = (int) presets.size();
+    if (n == 0) return;
+    int i = -1;
+    for (int k = 0; k < n; ++k) if (presets[(size_t) k].name == proc.getPresetName()) { i = k; break; }
+    i = i < 0 ? (dir > 0 ? 0 : n - 1) : (i + dir + n) % n;
+    const auto& p = presets[(size_t) i];
+    if (p.name == PresetManager::initName) PresetManager::loadByName (proc.apvts, p.name);
+    else PresetManager::loadFile (proc.apvts, p.file);
+    proc.setPresetName (p.name);
+    proc.setPresetAuthor (p.author);
     refreshLabels();
 }
 

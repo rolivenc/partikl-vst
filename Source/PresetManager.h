@@ -5,30 +5,24 @@
 
 /** Presets store the knobs (and the band edges) - NEVER the key, the chord or the window size, so you can
     flip through presets and hear only the knob differences in the key/chord you are working in.
-    User presets are small XML files in  <app data>/Soundkiller/PARTIKL/Presets/                 */
+
+    Where they live (created on first use, and by the installers):
+        Documents/Soundkiller/PARTIKL/Presets/Factory   - shipped presets (the installer copies them here)
+        Documents/Soundkiller/PARTIKL/Presets/User      - presets you save
+    The installers also drop the factory set in a shared, read-only spot; on first run any factory preset missing
+    from Documents is copied over from there (so a user who deletes one gets it back after a reinstall):
+        macOS   /Library/Application Support/Soundkiller/PARTIKL/Factory Presets
+        Windows C:\ProgramData\Soundkiller\PARTIKL\Factory Presets
+
+    File format (*.partikl, XML):
+        <PartiklPreset name="Chroma" author="Nasko" ver="2"> <P id="depth" v="60"/> ... </PartiklPreset>
+    "Init" is built in (all knobs at default) and always first.                                                   */
 namespace PresetManager
 {
-    struct Factory { const char* name; std::vector<std::pair<const char*, float>> values; };
+    inline const juce::String ext = ".partikl";
+    inline const juce::String initName = "Init";
 
-    inline const std::vector<Factory>& factory()
-    {
-        using namespace ParamID;
-        static const std::vector<Factory> f =
-        {
-            { "Init", {} },
-            { "Gentle Tuner",   { { depth, 35 }, { range, 150 }, { focus, 30 }, { spread, 8 },  { envelope, 30 }, { tone, -1.0f } } },
-            { "Bass Glue",      { { depth, 55 }, { range, 350 }, { focus, 40 }, { spread, 18 }, { envelope, 70 }, { tone, -2.0f }, { ring, 10 }, { lowCut, 110 }, { highCut, 6000 } } },
-            { "Sub Safe Color", { { depth, 70 }, { focus, 15 }, { spread, 25 }, { envelope, 60 }, { tone, -3.0f }, { lowCut, 140 }, { highCut, 9000 } } },
-            { "Wide Resonator", { { depth, 80 }, { spread, 55 }, { envelope, 55 }, { tone, -1.0f }, { ring, 45 }, { lowCut, 100 } } },
-            { "Glass Shimmer",  { { depth, 45 }, { spread, 30 }, { envelope, 65 }, { tone, 1.0f }, { ring, 25 }, { grain, 55 }, { grainSize, 160 }, { grainDens, 30 }, { grainPitch, 4 },
-                                  { dMix, 30 }, { dFeedback, 45 }, { dTone, -30 }, { dWidth, 60 }, { dTime, 420 } } },
-            { "Pad Bloom",      { { depth, 65 }, { spread, 70 }, { ring, 70 }, { grain, 40 }, { grainSize, 300 }, { grainDens, 16 }, { grainPitch, 3 },
-                                  { dMix, 25 }, { dFeedback, 55 }, { dTone, -50 }, { dWidth, 80 } } },
-            { "Tape Stars",     { { depth, 50 }, { spread, 25 }, { grain, 35 }, { grainSize, 90 }, { grainDens, 50 }, { grainPitch, 1 },
-                                  { dMix, 45 }, { dFeedback, 50 }, { dTone, -40 }, { dSync, 1 }, { dDiv, 7 } } },
-        };
-        return f;
-    }
+    struct Info { juce::String name, author; juce::File file; bool factory = false; };
 
     inline bool isExcluded (const juce::String& id)
     {
@@ -36,23 +30,94 @@ namespace PresetManager
             || id == ParamID::window || id == ParamID::quality;
     }
 
-    inline juce::File folder()
+    // ---------------------------------------------------------------- folders
+    inline juce::File root()
     {
-        auto d = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
-                     .getChildFile ("Soundkiller").getChildFile ("PARTIKL").getChildFile ("Presets");
-        d.createDirectory();
-        return d;
+        return juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)
+                   .getChildFile ("Soundkiller").getChildFile ("PARTIKL").getChildFile ("Presets");
+    }
+    inline juce::File factoryDir() { return root().getChildFile ("Factory"); }
+    inline juce::File userDir()    { return root().getChildFile ("User"); }
+
+    inline juce::File sharedFactoryDir()
+    {
+       #if JUCE_MAC
+        return juce::File ("/Library/Application Support/Soundkiller/PARTIKL/Factory Presets");
+       #else
+        return juce::File::getSpecialLocation (juce::File::commonApplicationDataDirectory)
+                   .getChildFile ("Soundkiller").getChildFile ("PARTIKL").getChildFile ("Factory Presets");
+       #endif
     }
 
-    inline juce::StringArray userNames()
+    // create the folders, copy in any missing factory presets, and bring over presets saved by older builds
+    inline void ensureFolders()
     {
-        juce::StringArray n;
-        for (auto& f : folder().findChildFiles (juce::File::findFiles, false, "*.htpreset"))
-            n.add (f.getFileNameWithoutExtension());
-        n.sort (true);
-        return n;
+        static bool done = false;
+        if (done) return;
+        done = true;
+        factoryDir().createDirectory();
+        userDir().createDirectory();
+
+        for (auto& f : sharedFactoryDir().findChildFiles (juce::File::findFiles, false, "*" + ext))
+        {
+            const auto dst = factoryDir().getChildFile (f.getFileName());
+            if (! dst.existsAsFile()) f.copyFileTo (dst);
+        }
+
+        // presets from earlier PARTIKL / Harmonic Tuner builds (app-data folder, *.htpreset): move them into User once
+        const auto old = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
+                             .getChildFile ("Soundkiller").getChildFile ("PARTIKL").getChildFile ("Presets");
+        for (auto& f : old.findChildFiles (juce::File::findFiles, false, "*.htpreset"))
+        {
+            const auto dst = userDir().getChildFile (f.getFileNameWithoutExtension() + ext);
+            if (! dst.existsAsFile()) f.copyFileTo (dst);
+        }
     }
 
+    // ---------------------------------------------------------------- reading
+    inline std::unique_ptr<juce::XmlElement> readXml (const juce::File& f)
+    {
+        auto xml = juce::XmlDocument::parse (f);
+        if (xml != nullptr && (xml->hasTagName ("PartiklPreset") || xml->hasTagName ("HTPreset"))) return xml;
+        return nullptr;
+    }
+
+    inline std::vector<Info> list (const juce::File& dir, bool factory)
+    {
+        std::vector<Info> v;
+        auto files = dir.findChildFiles (juce::File::findFiles, false, "*" + ext);
+        files.sort();
+        for (auto& f : files)
+            if (auto xml = readXml (f))
+                v.push_back ({ xml->getStringAttribute ("name", f.getFileNameWithoutExtension()),
+                               xml->getStringAttribute ("author"), f, factory });
+        return v;
+    }
+    inline std::vector<Info> factoryPresets() { ensureFolders(); return list (factoryDir(), true); }
+    inline std::vector<Info> userPresets()    { ensureFolders(); return list (userDir(), false); }
+
+    // flat list used by the prev/next arrows and the menu: Init, factory, then user
+    inline std::vector<Info> all()
+    {
+        std::vector<Info> v { { initName, {}, {}, true } };
+        for (auto& i : factoryPresets()) v.push_back (i);
+        for (auto& i : userPresets())    v.push_back (i);
+        return v;
+    }
+
+    inline Info find (const juce::String& name)
+    {
+        for (auto& i : all()) if (i.name == name) return i;
+        return {};
+    }
+
+    // "Chroma  ·  Nasko" for the preset bar; just the name when there is no author
+    inline juce::String displayName (const juce::String& name, const juce::String& author)
+    {
+        return author.isEmpty() ? name : name + juce::String (juce::CharPointer_UTF8 ("  \xc2\xb7  ")) + author;
+    }
+
+    // ---------------------------------------------------------------- applying
     inline void setParam (juce::AudioProcessorValueTreeState& apvts, const juce::String& id, float value)
     {
         if (auto* p = apvts.getParameter (id))
@@ -63,29 +128,20 @@ namespace PresetManager
         }
     }
 
-    inline bool save (juce::AudioProcessorValueTreeState& apvts, const juce::String& rawName)
+    inline void resetToDefaults (juce::AudioProcessorValueTreeState& apvts)
     {
-        const auto name = juce::File::createLegalFileName (rawName.trim());
-        if (name.isEmpty()) return false;
-        juce::XmlElement xml ("HTPreset");
-        xml.setAttribute ("name", name);
-        xml.setAttribute ("ver", 2);            // 2 = Focus 100% means every bin
         for (auto* p : apvts.processor.getParameters())
             if (auto* pid = dynamic_cast<juce::RangedAudioParameter*> (p))
                 if (! isExcluded (pid->paramID))
-                {
-                    auto* e = xml.createNewChildElement ("P");
-                    e->setAttribute ("id", pid->paramID);
-                    e->setAttribute ("v", (double) pid->convertFrom0to1 (pid->getValue()));
-                }
-        return xml.writeTo (folder().getChildFile (name + ".htpreset"));
+                    setParam (apvts, pid->paramID, pid->convertFrom0to1 (pid->getDefaultValue()));
     }
 
-    inline bool loadUser (juce::AudioProcessorValueTreeState& apvts, const juce::String& name)
+    inline bool loadFile (juce::AudioProcessorValueTreeState& apvts, const juce::File& f)
     {
+        auto xml = readXml (f);
+        if (xml == nullptr) return false;
         ParamWatch::suppressFor (500);
-        auto xml = juce::XmlDocument::parse (folder().getChildFile (name + ".htpreset"));
-        if (xml == nullptr || ! xml->hasTagName ("HTPreset")) return false;
+        resetToDefaults (apvts);                                  // anything the file doesn't mention goes to default
         const bool legacyFocus = xml->getIntAttribute ("ver", 1) < 2;
         for (auto* e : xml->getChildIterator())
         {
@@ -98,33 +154,56 @@ namespace PresetManager
         return true;
     }
 
-    inline bool loadFactory (juce::AudioProcessorValueTreeState& apvts, int index)
+    // loads by name; returns the author ("" for Init / unknown)
+    inline bool loadByName (juce::AudioProcessorValueTreeState& apvts, const juce::String& name, juce::String* authorOut = nullptr)
     {
-        ParamWatch::suppressFor (500);
-        const auto& f = factory();
-        if (index < 0 || index >= (int) f.size()) return false;
-        for (auto* p : apvts.processor.getParameters())      // start from defaults, then apply the preset values
+        if (authorOut) *authorOut = {};
+        if (name == initName) { ParamWatch::suppressFor (500); resetToDefaults (apvts); return true; }
+        const auto i = find (name);
+        if (! i.file.existsAsFile()) return false;
+        if (authorOut) *authorOut = i.author;
+        return loadFile (apvts, i.file);
+    }
+
+    // ---------------------------------------------------------------- saving (always into User)
+    inline bool nameTaken (const juce::String& name)
+    {
+        if (name.equalsIgnoreCase (initName)) return true;
+        for (auto& i : factoryPresets()) if (i.name.equalsIgnoreCase (name)) return true;
+        return false;                                            // an existing USER preset of that name is overwritten
+    }
+
+    inline bool save (juce::AudioProcessorValueTreeState& apvts, const juce::String& rawName, const juce::String& author)
+    {
+        ensureFolders();
+        const auto name = rawName.trim();
+        const auto fileName = juce::File::createLegalFileName (name);
+        if (fileName.isEmpty() || nameTaken (name)) return false;
+        juce::XmlElement xml ("PartiklPreset");
+        xml.setAttribute ("name", name);
+        xml.setAttribute ("author", author.trim());
+        xml.setAttribute ("ver", 2);                             // 2 = Focus 100% means every bin
+        for (auto* p : apvts.processor.getParameters())
             if (auto* pid = dynamic_cast<juce::RangedAudioParameter*> (p))
                 if (! isExcluded (pid->paramID))
-                    setParam (apvts, pid->paramID, pid->convertFrom0to1 (pid->getDefaultValue()));
-        for (auto& kv : f[(size_t) index].values) setParam (apvts, kv.first, kv.second);
-        return true;
+                {
+                    auto* e = xml.createNewChildElement ("P");
+                    e->setAttribute ("id", pid->paramID);
+                    e->setAttribute ("v", (double) pid->convertFrom0to1 (pid->getValue()));
+                }
+        return xml.writeTo (userDir().getChildFile (fileName + ext));
     }
 
-    // flat list used by the prev/next arrows: factory first, then user presets
-    inline juce::StringArray allNames()
+    // the last author name typed, so you don't retype it every time
+    inline juce::PropertiesFile& settings()
     {
-        juce::StringArray n;
-        for (auto& f : factory()) n.add (f.name);
-        n.addArray (userNames());
-        return n;
+        static juce::PropertiesFile pf ([] {
+            juce::PropertiesFile::Options o;
+            o.applicationName = "PARTIKL"; o.folderName = "Soundkiller"; o.filenameSuffix = ".settings";
+            o.osxLibrarySubFolder = "Application Support";
+            return o; }());
+        return pf;
     }
-
-    inline bool loadByName (juce::AudioProcessorValueTreeState& apvts, const juce::String& name)
-    {
-        const auto& f = factory();
-        for (int i = 0; i < (int) f.size(); ++i)
-            if (name == f[(size_t) i].name) return loadFactory (apvts, i);
-        return loadUser (apvts, name);
-    }
+    inline juce::String lastAuthor()                    { return settings().getValue ("author"); }
+    inline void setLastAuthor (const juce::String& a)   { settings().setValue ("author", a.trim()); settings().saveIfNeeded(); }
 }

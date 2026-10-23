@@ -346,14 +346,22 @@ public:
         rebuild();
         current = proc.getPresetName();
 
-        nameBox.setTextToShowWhenEmpty ("name your preset...", Theme::faint);
-        nameBox.setFont (Theme::font (12.0f));
-        nameBox.setText (PresetManager::userNames().contains (current) ? current : "", false);
-        addAndMakeVisible (nameBox);
+        const bool isUser = std::any_of (rows.begin(), rows.end(), [&] (const Row& r) { return ! r.header && ! r.info.factory && r.info.name == current; });
+        for (auto* box : { &nameBox, &authorBox })
+        {
+            box->setFont (Theme::font (12.0f));
+            addAndMakeVisible (*box);
+        }
+        nameBox.setTextToShowWhenEmpty ("preset name", Theme::faint);
+        nameBox.setText (isUser ? current : "", false);
+        authorBox.setTextToShowWhenEmpty ("author", Theme::faint);
+        authorBox.setText (PresetManager::lastAuthor(), false);
+        nameBox.onReturnKey = authorBox.onReturnKey = [this] { doSave(); };
+
         saveBtn.painter = [] (juce::Graphics& g, juce::Rectangle<float> b, bool hov) { drawButton (g, b, "SAVE", hov, Theme::specHigh); };
         saveBtn.onClick = [this] { doSave(); };
         folderBtn.painter = [] (juce::Graphics& g, juce::Rectangle<float> b, bool hov) { drawButton (g, b, "FOLDER", hov, Theme::dim); };
-        folderBtn.onClick = [] { PresetManager::folder().revealToUser(); };
+        folderBtn.onClick = [] { PresetManager::ensureFolders(); PresetManager::root().revealToUser(); };
         addAndMakeVisible (saveBtn);
         addAndMakeVisible (folderBtn);
         setSize (w + 2 * PanelUI::M, headerH + visibleRows * rowH + footerH + 2 * PanelUI::M);
@@ -362,10 +370,11 @@ public:
 
     void resized() override
     {
-        const int y = getHeight() - PanelUI::M - footerH + 12;
-        nameBox.setBounds (PanelUI::M + 12, y, w - 12 - 12 - 130, 26);
-        saveBtn.setBounds (PanelUI::M + w - 12 - 124, y, 58, 26);
-        folderBtn.setBounds (PanelUI::M + w - 12 - 62, y, 62, 26);
+        const int y = getHeight() - PanelUI::M - footerH + 10;
+        nameBox.setBounds   (PanelUI::M + 12, y, w - 24, 26);
+        authorBox.setBounds (PanelUI::M + 12, y + 32, w - 24 - 132, 26);
+        saveBtn.setBounds   (PanelUI::M + w - 12 - 124, y + 32, 58, 26);
+        folderBtn.setBounds (PanelUI::M + w - 12 - 62,  y + 32, 62, 26);
     }
 
     void paint (juce::Graphics& g) override
@@ -376,6 +385,13 @@ public:
         g.setColour (Theme::dim);
         Theme::drawSpaced (g, "PRESETS  -  KNOBS ONLY, KEY & CHORD STAY", Rectangle<float> (r.getX() + 14, r.getY() + 10, r.getWidth() - 20, 12), Justification::left, 1.6f, Theme::font (8.5f, true));
 
+        if (saveError.isNotEmpty())
+        {
+            g.setColour (Theme::warn);
+            g.setFont (Theme::font (9.0f));
+            g.drawText (saveError, Rectangle<float> (r.getX() + 12, r.getBottom() - 15.0f, r.getWidth() - 24, 12), Justification::centredLeft, true);
+        }
+
         Graphics::ScopedSaveState ss (g);
         g.reduceClipRegion (listArea());
         for (int i = 0; i < (int) rows.size(); ++i)
@@ -385,15 +401,27 @@ public:
             const auto& row = rows[(size_t) i];
             if (row.header)
             {
-                g.setColour (row.factory ? Theme::specLow : Theme::specHigh);
-                Theme::drawSpaced (g, row.name, rr.withTrimmedLeft (8.0f), Justification::left, 2.0f, Theme::font (8.5f, true));
+                g.setColour (row.info.factory ? Theme::specLow : Theme::specHigh);
+                Theme::drawSpaced (g, row.info.name, rr.withTrimmedLeft (8.0f), Justification::left, 2.0f, Theme::font (8.5f, true));
                 continue;
             }
-            if (row.name == current) PanelUI::pill (g, rr.reduced (2.0f, 1.0f), row.factory ? Theme::specLow.darker (0.2f) : Theme::specHigh.darker (0.2f));
+            const bool sel = row.info.name == current;
+            if (sel) PanelUI::pill (g, rr.reduced (2.0f, 1.0f), row.info.factory ? Theme::specLow.darker (0.2f) : Theme::specHigh.darker (0.2f));
             else if (i == hover) { g.setColour (Colours::white.withAlpha (0.08f)); g.fillRoundedRectangle (rr.reduced (2.0f, 1.0f), Theme::rSmall + 1.0f); }
-            g.setColour (row.name == current ? Colours::white : Theme::text.withAlpha (0.9f));
-            g.setFont (Theme::font (12.0f, row.name == current));
-            g.drawText (row.name, rr.withTrimmedLeft (14.0f), Justification::centredLeft);
+
+            auto tr = rr.withTrimmedLeft (14.0f).withTrimmedRight (10.0f);
+            if (row.info.author.isNotEmpty())                                     // author, right-aligned and quieter
+            {
+                const auto af = Theme::font (10.0f);
+                const float aw = jmin (tr.getWidth() * 0.45f, Theme::textWidth (af, row.info.author) + 4.0f);
+                g.setColour (sel ? Colours::white.withAlpha (0.75f) : Theme::dim);
+                g.setFont (af);
+                g.drawText (row.info.author, tr.removeFromRight (aw), Justification::centredRight, true);
+                tr.removeFromRight (8.0f);
+            }
+            g.setColour (sel ? Colours::white : Theme::text.withAlpha (0.9f));
+            g.setFont (Theme::font (12.0f, sel));
+            g.drawText (row.info.name, tr, Justification::centredLeft, true);
         }
     }
 
@@ -409,14 +437,17 @@ public:
     {
         const int h = hit (e.getPosition());
         if (h < 0 || rows[(size_t) h].header) return;
-        PresetManager::loadByName (proc.apvts, rows[(size_t) h].name);
-        proc.setPresetName (rows[(size_t) h].name);
+        const auto& i = rows[(size_t) h].info;
+        if (i.name == PresetManager::initName) PresetManager::loadByName (proc.apvts, i.name);
+        else PresetManager::loadFile (proc.apvts, i.file);
+        proc.setPresetName (i.name);
+        proc.setPresetAuthor (i.author);
         changed();
         host.close();
     }
 
 private:
-    struct Row { juce::String name; bool header, factory; };
+    struct Row { PresetManager::Info info; bool header = false; };
 
     static void drawButton (juce::Graphics& g, juce::Rectangle<float> b, const juce::String& t, bool hov, juce::Colour c)
     {
@@ -427,24 +458,31 @@ private:
         Theme::drawSpaced (g, t, b, juce::Justification::centred, 1.4f, Theme::font (9.0f, true));
     }
 
+    static Row header (const juce::String& t, bool factory) { Row r; r.header = true; r.info.name = t; r.info.factory = factory; return r; }
+
     void rebuild()
     {
         rows.clear();
-        rows.push_back ({ "FACTORY", true, true });
-        for (auto& f : PresetManager::factory()) rows.push_back ({ f.name, false, true });
-        const auto users = PresetManager::userNames();
-        rows.push_back ({ "USER", true, false });
-        if (users.isEmpty()) rows.push_back ({ "(none yet - save one below)", true, false });
-        for (auto& u : users) rows.push_back ({ u, false, false });
+        rows.push_back (header ("FACTORY", true));
+        { Row r; r.info = { PresetManager::initName, {}, {}, true }; rows.push_back (r); }
+        for (auto& f : PresetManager::factoryPresets()) { Row r; r.info = f; rows.push_back (r); }
+        const auto users = PresetManager::userPresets();
+        rows.push_back (header ("USER", false));
+        if (users.empty()) rows.push_back (header ("(none yet - save one below)", false));
+        for (auto& u : users) { Row r; r.info = u; rows.push_back (r); }
     }
 
     void doSave()
     {
-        const auto n = juce::File::createLegalFileName (nameBox.getText().trim());
-        if (n.isEmpty() || PresetManager::factory().end() != std::find_if (PresetManager::factory().begin(), PresetManager::factory().end(),
-                                                                         [&] (const PresetManager::Factory& f) { return n == f.name; }))
-        { nameBox.setText ("", false); nameBox.setTextToShowWhenEmpty ("pick a unique name...", Theme::warn); nameBox.repaint(); return; }
-        if (PresetManager::save (proc.apvts, n)) { proc.setPresetName (n); changed(); host.close(); }
+        const auto n = nameBox.getText().trim(), a = authorBox.getText().trim();
+        if (juce::File::createLegalFileName (n).isEmpty()) { saveError = "give the preset a name"; repaint(); return; }
+        if (PresetManager::nameTaken (n))                 { saveError = "\"" + n + "\" is a factory preset - pick another name"; repaint(); return; }
+        if (! PresetManager::save (proc.apvts, n, a))     { saveError = "couldn't write to Documents / Soundkiller / PARTIKL"; repaint(); return; }
+        PresetManager::setLastAuthor (a);
+        proc.setPresetName (n);
+        proc.setPresetAuthor (a);
+        changed();
+        host.close();
     }
 
     juce::Rectangle<int> listArea() const { return { PanelUI::M + 6, PanelUI::M + headerH, w - 12, visibleRows * rowH }; }
@@ -460,11 +498,11 @@ private:
     PartiklAudioProcessor& proc;
     std::function<void()> changed;
     std::vector<Row> rows;
-    juce::String current;
-    juce::TextEditor nameBox;
+    juce::String current, saveError;
+    juce::TextEditor nameBox, authorBox;
     ClickArea saveBtn, folderBtn;
     int hover = -1, scroll = 0;
-    static constexpr int w = 264, headerH = 32, rowH = 22, visibleRows = 11, footerH = 50;
+    static constexpr int w = 300, headerH = 32, rowH = 22, visibleRows = 11, footerH = 84;
 };
 
 //==============================================================================
@@ -511,7 +549,7 @@ public:
         if (h < 0) return;
         if (h < 4) { cur = scales[h]; scaleCb (cur); repaint(); return; }
         host.close();
-        if (h == 10) aboutCb(); else PresetManager::folder().revealToUser();
+        if (h == 10) aboutCb(); else { PresetManager::ensureFolders(); PresetManager::root().revealToUser(); }
     }
 
 private:
