@@ -111,12 +111,12 @@ namespace PanelUI
 
 //==============================================================================
 // KEY & CHORD in one panel: root / custom notes on the left, Chromatic + the Major / Minor / Extra columns on the right.
-// It stays open while you audition; click outside to close.
+// Picking a chord / scale selects it and closes the menu; root and custom-note clicks keep it open.
 class KeyChordPanel : public juce::Component
 {
 public:
-    KeyChordPanel (PopupHost&, juce::AudioProcessorValueTreeState& s)
-        : key (*s.getParameter (ParamID::key)), chord (*s.getParameter (ParamID::chord)),
+    KeyChordPanel (PopupHost& h, juce::AudioProcessorValueTreeState& s)
+        : host (h), key (*s.getParameter (ParamID::key)), chord (*s.getParameter (ParamID::chord)),
           custom (*s.getParameter (ParamID::custom)), notes (*s.getParameter (ParamID::customNotes))
     {
         const char* last = nullptr;
@@ -133,22 +133,7 @@ public:
         int rows = 0;
         for (auto& gr : groups) rows = juce::jmax (rows, (int) gr.items.size());
 
-        noteBox.setTextToShowWhenEmpty ("type notes, e.g.  C Eb G Bb", Theme::faint);
-        noteBox.setFont (Theme::font (12.0f));
-        noteBox.setColour (juce::TextEditor::backgroundColourId, juce::Colour (0xff0b0c0e));
-        noteBox.setColour (juce::TextEditor::outlineColourId, juce::Colours::white.withAlpha (0.10f));
-        noteBox.setColour (juce::TextEditor::focusedOutlineColourId, Theme::specHigh.withAlpha (0.6f));
-        noteBox.setColour (juce::TextEditor::textColourId, Theme::text);
-        noteBox.setText (maskToText (getI (notes)), false);
-        noteBox.onReturnKey = [this] { applyTyped(); };
-        addAndMakeVisible (noteBox);
-
         setSize (leftW + rightW + 2 * PanelUI::M, headerY + rows * rowH + scaleGap + bottomPad + 2 * PanelUI::M);
-    }
-
-    void resized() override
-    {
-        noteBox.setBounds (PanelUI::M + pad, PanelUI::M + 214, leftW - 2 * pad - 58, 26);
     }
 
     void paint (juce::Graphics& g) override
@@ -170,7 +155,7 @@ public:
 
         // ---------------- left: notes ----------------
         g.setColour (isCustom ? Theme::specHigh : Theme::dim);
-        Theme::drawSpaced (g, isCustom ? "CUSTOM NOTES  -  CLICK TO ADD / REMOVE" : "ROOT NOTE",
+        Theme::drawSpaced (g, isCustom ? "CUSTOM CHORD  -  CLICK NOTES TO BUILD IT" : "ROOT NOTE",
                            Rectangle<float> (r.getX() + (float) pad, (float) (PanelUI::M + 40), (float) leftW - 2 * pad, 12), Justification::left, 1.6f, Theme::font (8.5f, true));
 
         for (int pc = 0; pc < 12; ++pc)
@@ -212,20 +197,11 @@ public:
             Theme::drawSpaced (g, "CUSTOM CHORD", tr.withTrimmedLeft (46.0f), Justification::centredLeft, 1.8f, Theme::font (9.0f, true));
         }
 
-        // "SET" button next to the note text box
-        {
-            const auto sr = setRect().toFloat();
-            const bool hov = hover == hitSet;
-            g.setColour (Theme::specHigh.withAlpha (hov ? 0.30f : 0.16f));
-            g.fillRoundedRectangle (sr, Theme::rCtl);
-            g.setColour (hov ? Colours::white : Theme::text);
-            Theme::drawSpaced (g, "SET", sr, Justification::centred, 1.6f, Theme::font (9.0f, true));
-        }
-        g.setColour (badInput ? Theme::warn : Theme::faint);
+        g.setColour (Theme::faint);
         g.setFont (Theme::font (9.0f));
-        g.drawText (badInput ? "couldn't read that - use note names like C, F#, Bb"
-                             : "press Enter or SET - typing turns Custom on",
-                    Rectangle<int> (PanelUI::M + pad, PanelUI::M + 244, leftW - 2 * pad, 14), Justification::centredLeft);
+        g.drawText (isCustom ? "pick any notes - a chord on the right turns Custom off"
+                             : "turn on to build your own chord from these notes",
+                    Rectangle<int> (PanelUI::M + pad, PanelUI::M + 210, leftW - 2 * pad, 14), Justification::centredLeft);
 
         // ---------------- right: chords ----------------
         {
@@ -275,40 +251,42 @@ public:
             if (getI (custom) != 0)
             {
                 const int m = juce::jlimit (1, 4095, getI (notes)) ^ (1 << pc);
-                if (m != 0) { set (notes, (float) m); noteBox.setText (maskToText (m), false); }     // never empty
+                if (m != 0) set (notes, (float) m);                          // toggle the note (never empty)
             }
-            else set (key, (float) pc);
+            else set (key, (float) pc);                                      // pick the root, keep the menu open
         }
-        else if (h == hitCustom) set (custom, getI (custom) != 0 ? 0.0f : 1.0f);
-        else if (h == hitSet)    applyTyped();
-        else { set (chord, (float) h); set (custom, 0.0f); }                                       // a table chord (incl. Chromatic)
-        badInput = false;
-        repaint();
-    }
-
-    // "C Eb G Bb", "c,e,g", "F#A#C#" ... -> 12-bit mask; 0 if unreadable
-    static int parseNotes (const juce::String& s)
-    {
-        static const int letterPc[7] = { 9, 11, 0, 2, 4, 5, 7 };          // A B C D E F G
-        int mask = 0, cur = -1;
-        auto flush = [&] { if (cur >= 0) mask |= 1 << ((cur % 12 + 12) % 12); cur = -1; };
-        for (auto ch : s)
+        else if (h == hitCustom)
         {
-            const bool afterNote = cur >= 0;
-            if (afterNote && (ch == '#' || ch == 0x266F))               { ++cur; continue; }
-            if (afterNote && (ch == 'b' || ch == 0x266D))               { --cur; continue; }
-            const auto up = juce::CharacterFunctions::toUpperCase (ch);
-            if (up >= 'A' && up <= 'G')                                 { flush(); cur = letterPc[up - 'A']; continue; }
-            if (ch == ' ' || ch == ',' || ch == '-' || ch == '/' || ch == '\t') { flush(); continue; }
-            return 0;                                                   // anything else = unreadable
+            if (getI (custom) == 0)
+            {
+                // start the custom chord from what is selected now, so you edit it rather than start over
+                const int ch = getI (chord);
+                if (ch != ht::chordChromatic)
+                {
+                    ht::TuningSettings ts; ts.root = getI (key); ts.chord = ch; ts.rebuild();
+                    int m = 0;
+                    for (int pc = 0; pc < 12; ++pc) if (ts.isChordPitchClass (pc)) m |= 1 << pc;
+                    if (m != 0) set (notes, (float) m);
+                }
+                set (custom, 1.0f);
+            }
+            else set (custom, 0.0f);
         }
-        flush();
-        return mask;
+        else                                                                 // a chord / scale (incl. Chromatic): select and close
+        {
+            set (chord, (float) h);
+            set (custom, 0.0f);
+            hover = -1;
+            repaint();
+            host.close();
+            return;
+        }
+        repaint();
     }
 
 private:
     struct Group { const char* name; std::vector<int> items; };
-    static constexpr int hitNote0 = 1000, hitCustom = 2000, hitSet = 2001;
+    static constexpr int hitNote0 = 1000, hitCustom = 2000;
     static constexpr int step = 38, dia = 30, pad = 16;
     static constexpr int leftW = 7 * step + 2 * pad, colW = 106, rightW = 3 * colW + 2 * pad;
     static constexpr int headerY = 58, rowH = 19, scaleGap = 8, bottomPad = 14;
@@ -320,25 +298,6 @@ private:
         p.setValueNotifyingHost (p.convertTo0to1 (v));
         p.endChangeGesture();
     }
-    static juce::String maskToText (int m)
-    {
-        juce::String t;
-        for (int pc = 0; pc < 12; ++pc) if ((m >> pc) & 1) t << (t.isEmpty() ? "" : " ") << ht::noteNames[pc];
-        return t;
-    }
-    void applyTyped()
-    {
-        const int m = parseNotes (noteBox.getText());
-        badInput = m == 0;
-        if (! badInput)
-        {
-            set (notes, (float) m);
-            set (custom, 1.0f);
-            noteBox.setText (maskToText (m), false);
-        }
-        repaint();
-    }
-
     juce::Point<float> centre (int pc) const
     {
         static const int whites[7] = { 0, 2, 4, 5, 7, 9, 11 };
@@ -350,7 +309,6 @@ private:
         return {};
     }
     juce::Rectangle<int> customToggleRect() const { return { PanelUI::M + pad, PanelUI::M + 176, leftW - 2 * pad, 28 }; }
-    juce::Rectangle<int> setRect() const          { return { PanelUI::M + leftW - pad - 52, PanelUI::M + 214, 52, 26 }; }
     int colX (int c) const                        { return PanelUI::M + leftW + pad + c * colW; }
     juce::Rectangle<int> chromaticRect() const    { return { PanelUI::M + leftW + rightW - pad - 120, PanelUI::M + 9, 120, 22 }; }
     juce::Rectangle<int> itemRect (int c, int k) const
@@ -365,7 +323,6 @@ private:
     {
         for (int pc = 0; pc < 12; ++pc) if (centre (pc).getDistanceFrom (p.toFloat()) <= (float) dia * 0.5f + 3.0f) return hitNote0 + pc;
         if (customToggleRect().contains (p)) return hitCustom;
-        if (setRect().contains (p)) return hitSet;
         if (chromaticRect().contains (p)) return ht::chordChromatic;
         for (int c = 0; c < (int) groups.size(); ++c)
             for (int k = 0; k < (int) groups[(size_t) c].items.size(); ++k)
@@ -373,11 +330,10 @@ private:
         return -1;
     }
 
+    PopupHost& host;
     juce::RangedAudioParameter &key, &chord, &custom, &notes;
-    juce::TextEditor noteBox;
     std::vector<Group> groups;
     int hover = -1;
-    bool badInput = false;
 };
 
 //==============================================================================

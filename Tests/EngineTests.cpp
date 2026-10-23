@@ -106,14 +106,19 @@ int main()
             CHECK (err < 1.0e-4, "band-bypass path is linear-phase transparent (max err %.2e)", err);
         }
         { // noise -> chord, all chord types
-            double worst = 1; int worstIdx = 0;
+            double worst = 1, chroma = 0; int worstIdx = 0;
             for (int c = 0; c < ht::numChords; ++c)
             {
                 auto p = base(); p.root = c % 12; p.chord = c; e.setParams (p); e.reset();
                 const double f = chordFraction (spectrum (run (e, noise)), p.root, c, 200, 6000, 15);
+                if (c == ht::chordChromatic) { chroma = f; continue; }   // checked on its own below
                 if (f < worst) { worst = f; worstIdx = c; }
             }
-            CHECK (worst > 0.80, "noise -> every one of %d chords/scales lands on its tones (worst: %s %.1f%%)", ht::numChords, ht::chordTable[worstIdx].name, worst * 100);
+            CHECK (worst > 0.80, "noise -> every one of %d chords/scales lands on its tones (worst: %s %.1f%%)", ht::numChords - 1, ht::chordTable[worstIdx].name, worst * 100);
+            // Chromatic has a target every 100 ct, so a 15 ct window is a much harder bar - and the 512 window
+            // only resolves ~94 Hz per bin. Expect a clear majority, scaling with resolution.
+            const double chromaMin = N <= 512 ? 0.65 : 0.80;
+            CHECK (chroma > chromaMin, "noise -> Chromatic lands on semitones (%.1f%%, need > %.0f%%)", chroma * 100, chromaMin * 100);
         }
         { // octave-band tilt: is the tuned layer brighter than the input?
             auto p = base(); e.setParams (p); e.reset();
