@@ -114,7 +114,9 @@ int main()
                 if (c == ht::chordChromatic) { chroma = f; continue; }   // checked on its own below
                 if (f < worst) { worst = f; worstIdx = c; }
             }
-            CHECK (worst > 0.80, "noise -> every one of %d chords/scales lands on its tones (worst: %s %.1f%%)", ht::numChords - 1, ht::chordTable[worstIdx].name, worst * 100);
+            // 512 can't fully resolve 7-note scales in low keys (~94 Hz bins): allow a little less there
+            const double chordMin = N <= 512 ? 0.75 : 0.80;
+            CHECK (worst > chordMin, "noise -> every one of %d chords/scales lands on its tones (worst: %s %.1f%%, need > %.0f%%)", ht::numChords - 1, ht::chordTable[worstIdx].name, worst * 100, chordMin * 100);
             // Chromatic has a target every 100 ct, so a 15 ct window is a much harder bar - and the 512 window
             // only resolves ~94 Hz per bin. Expect a clear majority, scaling with resolution.
             const double chromaMin = N <= 512 ? 0.65 : 0.80;
