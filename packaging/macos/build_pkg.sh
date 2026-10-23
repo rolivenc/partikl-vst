@@ -8,7 +8,11 @@
 set -euo pipefail
 VERSION="${1:-dev}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
-SRC="build/PARTIKL_artefacts/Release/VST3/PARTIKL.vst3"
+# CI builds into build/; a local Xcode build lives in build-xcode/ - use whichever exists (or set PARTIKL_VST3)
+SRC="${PARTIKL_VST3:-build/PARTIKL_artefacts/Release/VST3/PARTIKL.vst3}"
+[ -d "$SRC" ] || SRC="build-xcode/PARTIKL_artefacts/Release/VST3/PARTIKL.vst3"
+[ -d "$SRC" ] || { echo "No Release PARTIKL.vst3 found - build PARTIKL_VST3 in Release first"; exit 1; }
+echo "Packaging $SRC"
 WORK="$(mktemp -d)"
 ROOT="$WORK/root"
 mkdir -p "$ROOT/Library/Audio/Plug-Ins/VST3" \
@@ -30,10 +34,15 @@ chmod +x "$WORK/scripts/postinstall"
 # Without this, macOS Installer may "relocate" the install onto any other PARTIKL.vst3 it finds
 # (for example a build folder) instead of the plugin folder.
 pkgbuild --analyze --root "$ROOT" "$WORK/component.plist"
-n=$(/usr/libexec/PlistBuddy -c "Print" "$WORK/component.plist" | grep -c "RootRelativeBundlePath" || true)
-for ((i = 0; i < n; i++)); do
-  /usr/libexec/PlistBuddy -c "Set :$i:BundleIsRelocatable false" "$WORK/component.plist"
+PB=/usr/libexec/PlistBuddy
+i=0
+while $PB -c "Print :$i" "$WORK/component.plist" >/dev/null 2>&1; do
+  # VST3 bundles often have no BundleIsRelocatable key at all - add it, or set it if present
+  $PB -c "Set :$i:BundleIsRelocatable false" "$WORK/component.plist" 2>/dev/null \
+    || $PB -c "Add :$i:BundleIsRelocatable bool false" "$WORK/component.plist"
+  i=$((i + 1))
 done
+echo "Marked $i bundle(s) as non-relocatable"
 
 pkgbuild --root "$ROOT" \
          --component-plist "$WORK/component.plist" \
