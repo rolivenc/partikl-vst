@@ -5,6 +5,7 @@
 #include "UI/Controls.h"
 #include "UI/ParamWatch.h"
 #include "UI/Popups.h"
+#include "UI/KeyChordDock.h"
 #include "UI/Visuals.h"
 #include "UI/SpectrumView.h"
 
@@ -97,6 +98,7 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> syncAttachment;
 
     PopupHost host;
+    KeyChordDock dock;                          // KEY / CHORD, docked over the texture strip
 
     juce::Image bg, advBg;
     float bgScale = 0.0f;

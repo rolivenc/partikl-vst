@@ -22,7 +22,7 @@ EditorContent::EditorContent (PartiklAudioProcessor& p)
       qualitySeg (*p.apvts.getParameter (ParamID::quality), StringArray { "ZERO LATENCY", "HI-QUALITY" }, Theme::specHigh.darker (0.25f), 8.0f),
       windowSeg  (*p.apvts.getParameter (ParamID::window),  StringArray { "512", "1024", "2048", "4096" }, Theme::specMid, 9.5f),
       pitchSeg   (*p.apvts.getParameter (ParamID::grainPitch), StringArray { "SAME", "OCT+", String::fromUTF8 ("OCT\xc2\xb1"), "CLIMB", "SHIM" }, Colour (0xff4fb4ff), 8.0f),
-      keyBtn ("KEY / CHORD"), presetBtn ("PRESET", true)
+      keyBtn ("KEY / CHORD"), presetBtn ("PRESET", true), dock (p.apvts)
 {
     setLookAndFeel (&laf);
     setOpaque (true);
@@ -59,7 +59,7 @@ EditorContent::EditorContent (PartiklAudioProcessor& p)
     addChildComponent (pitchSeg);   tagHint (pitchSeg, "GRAIN PITCH - Same / octave up / octave up+down / climb through the chord / shimmer mix of octaves and climbs.");
     tagHint (view, "SPECTRUM - the dots are the partials. Drag the grips at the bottom edge to set the Low / High cut; outside the band stays untouched.");
 
-    addAndMakeVisible (keyBtn);    tagHint (keyBtn, "KEY / CHORD - root note, Chromatic, Major / Minor / Extra chords and scales, or build your own Custom chord.");
+    addAndMakeVisible (keyBtn);    tagHint (keyBtn, "KEY / CHORD - opens the root-note keys, a scale selector and a chord selector over the texture strip.");
     addAndMakeVisible (presetBtn); tagHint (presetBtn, "PRESETS - knobs only (key, chord, window and quality stay). Saved in Documents / Soundkiller / PARTIKL / Presets.");
     addAndMakeVisible (prevPreset); addAndMakeVisible (nextPreset);
     tagHint (prevPreset, "Previous preset");  tagHint (nextPreset, "Next preset");
@@ -111,13 +111,17 @@ EditorContent::EditorContent (PartiklAudioProcessor& p)
 
     keyBtn.onClick = [this]
     {
-        openPopup (std::make_unique<KeyChordPanel> (host, proc.apvts), keyBtn.getBounds());
+        dock.setOpen (! dock.isOpen());
+        if (host.isOpen()) host.close();
+        host.toFront (false);
     };
     presetBtn.onClick = [this]
     {
         openPopup (std::make_unique<PresetPanel> (host, proc, [this] { refreshLabels(); }), presetBtn.getBounds());
     };
 
+    addChildComponent (dock);
+    tagHint (dock, "KEY / CHORD - pick the root note (keys or arrows) and a scale family; the < > on the selected row steps through its scale / chord extensions (either order). Close with the arrow or the KEY / CHORD button.");
     addChildComponent (host);          // last = on top
     addMouseListener (this, true);
 
@@ -223,6 +227,7 @@ void EditorContent::resized()
     place (dWidth, 612, ay, advValueY);     place (dFeed, 670, ay, advValueY);
 
     host.setBounds (0, 0, W, getHeight());
+    dock.setBounds (strip);
     updateAdvancedVisibility();
 }
 
