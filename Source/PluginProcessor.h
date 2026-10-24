@@ -110,6 +110,7 @@ private:
     std::atomic<int> eventFlags { 0 };           // set on the audio thread, written to the log from handleAsyncUpdate
     int silentIn = 0, stuckOut = 0;              // DC watchdog counters (audio thread)
     float prevOutL = 0.0f;
+    std::atomic<float> dbgEngine { 0.0f }, dbgDuck { 0.0f }, dbgDuckGain { 0.0f }, dbgDelay { 0.0f }, dbgOut { 0.0f };   // snapshot taken when the watchdog fires
     static void logEvent (const juce::String& text);
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PartiklAudioProcessor)

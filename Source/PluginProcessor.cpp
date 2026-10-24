@@ -188,7 +188,12 @@ void PartiklAudioProcessor::handleAsyncUpdate()
 {
     const int flags = eventFlags.exchange (0);
     if ((flags & 1) != 0) logEvent ("NaN/Inf reached the output - DSP state was reset");
-    if ((flags & 2) != 0) logEvent ("DC watchdog: output stuck at a constant level with silent input - DSP state was reset");
+    if ((flags & 2) != 0)
+        logEvent ("DC watchdog: output stuck at a constant level with silent input - DSP state was reset.  out=" + String (dbgOut.load(), 4)
+                  + "  engine=" + String (dbgEngine.load(), 4) + "  duckMid=" + String (dbgDuck.load(), 4) + "  duckGain=" + String (dbgDuckGain.load(), 4)
+                  + "  delay=" + String (dbgDelay.load(), 4)
+                  + "  |  depth=" + String (pDepth->load(), 1) + "  mix=" + String (pMix->load(), 1) + "  low=" + String (pLow->load(), 0) + "  high=" + String (pHigh->load(), 0)
+                  + "  echo=" + String (pDMix->load(), 1) + "  shimmer=" + String (pGrain->load(), 1) + "  ring=" + String (pRing->load(), 1));
     setLatencySamples (pendingLatency.load());
 }
 
@@ -259,6 +264,8 @@ void PartiklAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
         const float rawL = L[i], rawR = R ? R[i] : 0.0f;
         const float dryL = std::isfinite (rawL) ? rawL : 0.0f, dryR = std::isfinite (rawR) ? rawR : 0.0f;
         float mL = engines[0].processSample (dryL);
+        const float engL = mL;                                   // diagnostics: tuned layer straight out of the engine
+        float dkV = 0.0f, midV = 0.0f, dlyV = 0.0f;
         const float gL = engines[0].getGrainOutput();
         float mR = mL, gR = gL;
         if (R) { mR = engines[1].processSample (dryR); gR = engines[1].getGrainOutput(); }
@@ -266,7 +273,9 @@ void PartiklAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
         {
             // engine output is the tuned layer only; the live dry signal is ducked in the time domain (0 latency)
             const float dk = duckGain.getNextValue();
-            mL = dryL + mixAmt * (mL - dk * duck[0].midBand (dryL));
+            const float mid = duck[0].midBand (dryL);
+            dkV = dk; midV = mid;
+            mL = dryL + mixAmt * (mL - dk * mid);
             mR = R ? dryR + mixAmt * (mR - dk * duck[1].midBand (dryR)) : mL;
         }
 
@@ -277,6 +286,7 @@ void PartiklAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
             float dl, dr;
             delay.process (mixAmt * gL + feed * mL, mixAmt * gR + feed * mR, dl, dr);
             oL += dMix * dl; oR += dMix * dr;
+            dlyV = dl;
         }
         const float g = outGain.getNextValue();
         oL *= g; oR *= g;
@@ -286,7 +296,11 @@ void PartiklAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
         const bool inSilent = std::abs (dryL) < 1.0e-5f && std::abs (dryR) < 1.0e-5f;
         stuckOut = (inSilent && std::abs (oL) > 0.02f && std::abs (oL - prevOutL) < 1.0e-4f) ? stuckOut + 1 : 0;
         prevOutL = oL;
-        if (stuckOut > watchdogLimit) { bad = true; bitsToLog |= 2; stuckOut = 0; }
+        if (stuckOut > watchdogLimit)
+        {
+            bad = true; bitsToLog |= 2; stuckOut = 0;
+            dbgEngine = engL; dbgDuck = midV; dbgDuckGain = dkV; dbgDelay = dlyV; dbgOut = oL;
+        }
         L[i] = oL;
         if (R) R[i] = oR;
     }
