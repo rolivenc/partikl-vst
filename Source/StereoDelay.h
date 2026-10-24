@@ -69,10 +69,12 @@ public:
 private:
     inline float read (const std::vector<float>& b, float delaySamples) const noexcept
     {
+        if (size < 4) return 0.0f;
+        delaySamples = std::min (std::max (std::isfinite (delaySamples) ? delaySamples : 1.0f, 1.0f), (float) (size - 3));
         float pos = (float) w - delaySamples;
-        while (pos < 0.0f) pos += (float) size;
-        const int i0 = (int) pos;
-        const float f = pos - (float) i0;
+        if (pos < 0.0f) pos += (float) size;
+        const int i0 = std::min (std::max ((int) pos, 0), size - 1);
+        const float f = std::min (std::max (pos - (float) i0, 0.0f), 1.0f);
         const int i1 = i0 + 1 >= size ? 0 : i0 + 1;
         return b[(size_t) i0] * (1.0f - f) + b[(size_t) i1] * f;
     }

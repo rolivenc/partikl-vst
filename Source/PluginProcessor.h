@@ -46,10 +46,10 @@ class PartiklAudioProcessor : public juce::AudioProcessor,
 {
 public:
     PartiklAudioProcessor();
-    ~PartiklAudioProcessor() override = default;
+    ~PartiklAudioProcessor() override { cancelPendingUpdate(); }
 
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
-    void releaseResources() override {}
+    void releaseResources() override;
     bool isBusesLayoutSupported (const BusesLayout&) const override;
     using AudioProcessor::processBlock;
     void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
@@ -107,6 +107,10 @@ private:
                        *pKey, *pChord, *pCustom, *pCustomNotes, *pWindow, *pQuality, *pLow, *pHigh, *pMix, *pOut,
                        *pDTime, *pDSync, *pDDiv, *pDFb, *pDTone, *pDWidth, *pDMix, *pDFeed;
     std::atomic<int> pendingLatency { 0 };
+    std::atomic<int> eventFlags { 0 };           // set on the audio thread, written to the log from handleAsyncUpdate
+    int silentIn = 0, stuckOut = 0;              // DC watchdog counters (audio thread)
+    float prevOutL = 0.0f;
+    static void logEvent (const juce::String& text);
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PartiklAudioProcessor)
 };

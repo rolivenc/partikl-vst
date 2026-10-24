@@ -195,15 +195,14 @@ namespace PresetManager
     }
 
     // the last author name typed, so you don't retype it every time
-    inline juce::PropertiesFile& settings()
+    // (opened per call, never a static: a static PropertiesFile is destroyed at DLL unload, after JUCE has shut down)
+    inline juce::PropertiesFile::Options settingsOptions()
     {
-        static juce::PropertiesFile pf ([] {
-            juce::PropertiesFile::Options o;
-            o.applicationName = "PARTIKL"; o.folderName = "Soundkiller"; o.filenameSuffix = ".settings";
-            o.osxLibrarySubFolder = "Application Support";
-            return o; }());
-        return pf;
+        juce::PropertiesFile::Options o;
+        o.applicationName = "PARTIKL"; o.folderName = "Soundkiller"; o.filenameSuffix = ".settings";
+        o.osxLibrarySubFolder = "Application Support";
+        return o;
     }
-    inline juce::String lastAuthor()                    { return settings().getValue ("author"); }
-    inline void setLastAuthor (const juce::String& a)   { settings().setValue ("author", a.trim()); settings().saveIfNeeded(); }
+    inline juce::String lastAuthor()                    { juce::PropertiesFile pf (settingsOptions()); return pf.getValue ("author"); }
+    inline void setLastAuthor (const juce::String& a)   { juce::PropertiesFile pf (settingsOptions()); pf.setValue ("author", a.trim()); pf.saveIfNeeded(); }
 }

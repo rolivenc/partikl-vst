@@ -97,6 +97,7 @@ void SpectralEngine::reset()
 void SpectralEngine::processFrame() noexcept
 {
     const int N = size, half = N / 2;
+    if (! (sampleRate > 1000.0)) return;                           // not prepared (or a bogus rate): stay silent instead of dividing by 0
     const float binHz = (float) sampleRate / (float) N;
     const float expct = twoPi * (float) hop / (float) N;
     const float devToBins = (float) N / (twoPi * (float) hop);     // = overlap / 2pi
@@ -341,8 +342,9 @@ void SpectralEngine::processFrame() noexcept
 
                 float f = lines[target].bin * std::exp2 (octave / 12.0f)
                           * std::exp2 ((grainRng.nextFloat() * 2.0f - 1.0f) * gSpread * 0.5f / 1200.0f);
-                while (f > (float) half - 3.0f) f *= 0.5f;
-                while (f < 1.5f) f *= 2.0f;
+                for (int fold = 0; fold < 16 && f > (float) half - 3.0f; ++fold) f *= 0.5f;     // bounded: never spin on inf / NaN
+                for (int fold = 0; fold < 16 && f < 1.5f; ++fold) f *= 2.0f;
+                f = juce::jlimit (1.5f, (float) half - 3.0f, std::isfinite (f) ? f : 1.5f);
 
                 Grain& g = grains[slot];
                 g.active = true;

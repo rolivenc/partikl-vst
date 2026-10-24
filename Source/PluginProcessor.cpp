@@ -156,21 +156,50 @@ EngineParams PartiklAudioProcessor::readParams() const
     return e;
 }
 
-void PartiklAudioProcessor::prepareToPlay (double sampleRate, int)
+void PartiklAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
-    const int wi = (int) pWindow->load();
-    for (auto& e : engines) { e.prepare (sampleRate); e.setWindowSizeIndex (wi); }
-    delay.prepare (sampleRate);
-    for (auto& d : duck) d.prepare (sampleRate);
-    duckGain.reset (sampleRate, 0.02);
-    duckGain.setCurrentAndTargetValue (0.0f);
-    delayWasOn = false;
-    outGain.reset (sampleRate, 0.03);
-    outGain.setCurrentAndTargetValue (Decibels::decibelsToGain (pOut->load()));
-    setLatencySamples (reportedLatency());
+    {
+        // Hosts (FL Studio around a render) can call this while the audio thread is still inside processBlock.
+        // JUCE's VST3 wrapper holds the callback lock for processBlock but NOT around prepareToPlay, so take it here.
+        const ScopedLock sl (getCallbackLock());
+
+        const int wi = (int) pWindow->load();
+        for (auto& e : engines) { e.prepare (sampleRate); e.setWindowSizeIndex (wi); }
+        delay.prepare (sampleRate);
+        for (auto& d : duck) d.prepare (sampleRate);
+        duckGain.reset (sampleRate, 0.02);
+        duckGain.setCurrentAndTargetValue (0.0f);
+        delayWasOn = false;
+        lastZl = pQuality->load() < 0.5f;
+        silentIn = stuckOut = 0;
+        prevOutL = 0.0f;
+        outGain.reset (sampleRate, 0.03);
+        outGain.setCurrentAndTargetValue (Decibels::decibelsToGain (pOut->load()));
+    }
+    logEvent ("prepareToPlay  sr=" + String (sampleRate) + "  block=" + String (samplesPerBlock)
+              + "  offline=" + String (isNonRealtime() ? "yes" : "no")
+              + "  quality=" + String (pQuality->load() > 0.5f ? "HQ" : "ZL") + "  window=" + String (SpectralEngine::sizes[jlimit (0, 3, (int) pWindow->load())]));
+    setLatencySamples (reportedLatency());       // outside the lock: the host may call straight back in
 }
 
-void PartiklAudioProcessor::handleAsyncUpdate() { setLatencySamples (pendingLatency.load()); }
+void PartiklAudioProcessor::releaseResources() { logEvent ("releaseResources"); }
+
+void PartiklAudioProcessor::handleAsyncUpdate()
+{
+    const int flags = eventFlags.exchange (0);
+    if ((flags & 1) != 0) logEvent ("NaN/Inf reached the output - DSP state was reset");
+    if ((flags & 2) != 0) logEvent ("DC watchdog: output stuck at a constant level with silent input - DSP state was reset");
+    setLatencySamples (pendingLatency.load());
+}
+
+// Small text log (Documents/Soundkiller/PARTIKL/partikl-log.txt) so a host-specific problem can be traced. Never called on the audio thread.
+void PartiklAudioProcessor::logEvent (const String& text)
+{
+    const auto f = File::getSpecialLocation (File::userDocumentsDirectory).getChildFile ("Soundkiller").getChildFile ("PARTIKL").getChildFile ("partikl-log.txt");
+    if (! f.getParentDirectory().createDirectory().wasOk()) return;
+    if (f.getSize() > 200 * 1024) f.deleteFile();
+    f.appendText (Time::getCurrentTime().toString (true, true, true, true) + "  " + text + "\n");
+}
 
 void PartiklAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer&)
 {
@@ -222,9 +251,13 @@ void PartiklAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
     float* L = buffer.getWritePointer (0);
     float* R = numCh > 1 ? buffer.getWritePointer (1) : nullptr;
 
+    bool bad = false;
+    int bitsToLog = 0;
+    const int watchdogLimit = (int) (0.25 * (getSampleRate() > 1000.0 ? getSampleRate() : 44100.0));   // 250 ms
     for (int i = 0; i < numSamples; ++i)
     {
-        const float dryL = L[i], dryR = R ? R[i] : 0.0f;
+        const float rawL = L[i], rawR = R ? R[i] : 0.0f;
+        const float dryL = std::isfinite (rawL) ? rawL : 0.0f, dryR = std::isfinite (rawR) ? rawR : 0.0f;
         float mL = engines[0].processSample (dryL);
         const float gL = engines[0].getGrainOutput();
         float mR = mL, gR = gL;
@@ -246,8 +279,26 @@ void PartiklAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
             oL += dMix * dl; oR += dMix * dr;
         }
         const float g = outGain.getNextValue();
-        L[i] = oL * g;
-        if (R) R[i] = oR * g;
+        oL *= g; oR *= g;
+        if (! (std::isfinite (oL) && std::isfinite (oR))) { oL = oR = 0.0f; bad = true; bitsToLog |= 1; }   // a NaN must never latch in the engine / delay
+
+        // Watchdog: a constant non-zero output while the input is silent is never legitimate (ring / echo tails move) -> heal.
+        const bool inSilent = std::abs (dryL) < 1.0e-5f && std::abs (dryR) < 1.0e-5f;
+        stuckOut = (inSilent && std::abs (oL) > 0.02f && std::abs (oL - prevOutL) < 1.0e-4f) ? stuckOut + 1 : 0;
+        prevOutL = oL;
+        if (stuckOut > watchdogLimit) { bad = true; bitsToLog |= 2; stuckOut = 0; }
+        L[i] = oL;
+        if (R) R[i] = oR;
+    }
+
+    if (bad)
+    {
+        for (auto& e : engines) e.reset();
+        for (auto& d : duck) d.reset();
+        delay.reset();
+        duckGain.setCurrentAndTargetValue (0.0f);
+        eventFlags.fetch_or (bitsToLog);
+        triggerAsyncUpdate();
     }
 }
 

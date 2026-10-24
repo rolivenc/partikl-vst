@@ -69,6 +69,9 @@ private:
     int  footerY() const { return getHeight() - 26; }
     bool zeroLatencyMode() const;
 
+    // MUST stay the first member: keeps the shared typefaces / images alive for every child below (see Theme::Assets)
+    juce::SharedResourcePointer<Theme::Assets> themeAssets;
+
     PartiklAudioProcessor& proc;
     TunerLookAndFeel laf;
 

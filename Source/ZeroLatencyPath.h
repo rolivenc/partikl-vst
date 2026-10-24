@@ -12,7 +12,7 @@ class ZeroLatencyDuck
 {
 public:
     void prepare (double sr) { sampleRate = sr; lastLow = lastHigh = -1.0f; reset(); }
-    void reset() { for (auto& b : lp) b.z1 = b.z2 = 0.0; for (auto& b : hp) b.z1 = b.z2 = 0.0; }
+    void reset() { for (auto& b : lp) b = Biquad {}; for (auto& b : hp) b = Biquad {}; lastLow = lastHigh = -1.0f; }   // state AND coefficients (redesigned by the next setBand)
 
     void setBand (float lowHz, float highHz)
     {
@@ -49,7 +49,8 @@ private:
 
     void design (Biquad& b, float f, bool highpass) const
     {
-        const double w0 = 6.283185307179586 * std::min ((double) f, sampleRate * 0.49) / sampleRate;
+        const double sr = sampleRate > 1000.0 ? sampleRate : 44100.0;
+        const double w0 = 6.283185307179586 * std::min ((double) f, sr * 0.49) / sr;
         const double cs = std::cos (w0), alpha = std::sin (w0) / (2.0 * 0.70710678);
         const double a0 = 1.0 + alpha;
         b.c.a1 = -2.0 * cs / a0;

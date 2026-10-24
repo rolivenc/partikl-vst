@@ -48,119 +48,12 @@ namespace Theme
                         : specMid.interpolatedWith (specHigh, (t - 0.5f) * 2.0f);
     }
 
-    // Poppins is embedded, so the text looks identical on every machine.
-    enum Weight { light = 0, regular = 1, medium = 2, bold = 3 };
-    inline juce::Typeface::Ptr typeface (Weight w)
-    {
-        static const juce::Typeface::Ptr faces[4] =
-        {
-            juce::Typeface::createSystemTypefaceFor (BinaryData::PoppinsLight_ttf,   (size_t) BinaryData::PoppinsLight_ttfSize),
-            juce::Typeface::createSystemTypefaceFor (BinaryData::PoppinsRegular_ttf, (size_t) BinaryData::PoppinsRegular_ttfSize),
-            juce::Typeface::createSystemTypefaceFor (BinaryData::PoppinsMedium_ttf,  (size_t) BinaryData::PoppinsMedium_ttfSize),
-            juce::Typeface::createSystemTypefaceFor (BinaryData::PoppinsBold_ttf,    (size_t) BinaryData::PoppinsBold_ttfSize)
-        };
-        return faces[(int) w];
-    }
-    inline juce::Font font (float h, Weight w)  { return juce::Font (juce::FontOptions (typeface (w)).withHeight (h)); }
-    inline juce::Font font (float h, bool emphasis = false) { return font (h, emphasis ? medium : regular); }
-
-    // Downscale in 2x steps first: a single big downscale aliases badly and made the logo look crunchy.
-    inline juce::Image smoothScaled (const juce::Image& src, int w, int h)
-    {
-        struct Entry { const void* key; int w, h; juce::Image img; };
-        static std::vector<Entry> cache;
-        for (auto& e : cache) if (e.key == src.getPixelData().get() && e.w == w && e.h == h) return e.img;
-        juce::Image cur = src;
-        while (cur.getWidth() > w * 2 && cur.getHeight() > h * 2)
-            cur = cur.rescaled (cur.getWidth() / 2, cur.getHeight() / 2, juce::Graphics::mediumResamplingQuality);
-        cur = cur.rescaled (w, h, juce::Graphics::highResamplingQuality);
-        if (cache.size() > 8) cache.erase (cache.begin());
-        cache.push_back ({ src.getPixelData().get(), w, h, cur });
-        return cur;
-    }
-
-    inline const juce::Image& logoMark()   // wordmark + particle wave (header)
-    {
-        static juce::Image img = juce::ImageCache::getFromMemory (BinaryData::partikl_mark_png, BinaryData::partikl_mark_pngSize);
-        return img;
-    }
-
-    inline const juce::Image& logo()
-    {
-        static juce::Image img = juce::ImageCache::getFromMemory (BinaryData::partikl_logo_png, BinaryData::partikl_logo_pngSize);
-        return img;
-    }
-
-    inline float textWidth (const juce::Font& f, const juce::String& s)
-    {
-        juce::GlyphArrangement ga;
-        ga.addLineOfText (f, s, 0.0f, 0.0f);
-        return ga.getBoundingBox (0, -1, true).getWidth();
-    }
-
-    // letter-spaced text (the Fusion-X look for captions)
-    inline void drawSpaced (juce::Graphics& g, const juce::String& s, juce::Rectangle<float> r,
-                            juce::Justification j, float spacing, const juce::Font& f)
-    {
-        g.setFont (f);
-        float total = 0.0f;
-        juce::Array<float> w;
-        for (int i = 0; i < s.length(); ++i)
-        {
-            const float cw = textWidth (f, s.substring (i, i + 1)) + (s[i] == ' ' ? f.getHeight() * 0.18f : 0.0f);
-            w.add (cw);
-            total += cw + (i < s.length() - 1 ? spacing : 0.0f);
-        }
-        float x = j.testFlags (juce::Justification::horizontallyCentred) ? r.getCentreX() - total * 0.5f
-                : j.testFlags (juce::Justification::right) ? r.getRight() - total : r.getX();
-        for (int i = 0; i < s.length(); ++i)
-        {
-            g.drawText (s.substring (i, i + 1), juce::Rectangle<float> (x - 2.0f, r.getY(), w[i] + 4.0f, r.getHeight()),
-                        juce::Justification::centred, false);
-            x += w[i] + spacing;
-        }
-    }
-
-    // soft round glow used for dots (white, alpha only) - tinted at draw time
-    inline const juce::Image& glowSprite()
-    {
-        static juce::Image img = []
-        {
-            juce::Image im (juce::Image::ARGB, 64, 64, true);
-            for (int y = 0; y < 64; ++y)
-                for (int x = 0; x < 64; ++x)
-                {
-                    const float d = std::sqrt (((float) x - 31.5f) * ((float) x - 31.5f) + ((float) y - 31.5f) * ((float) y - 31.5f)) / 31.5f;
-                    const float a = d >= 1.0f ? 0.0f : std::pow (1.0f - d, 2.4f);
-                    im.setPixelAt (x, y, juce::Colour::fromFloatRGBA (1.0f, 1.0f, 1.0f, a));
-                }
-            return im;
-        }();
-        return img;
-    }
-
-    // carbon-fibre twill tile
-    inline const juce::Image& carbonTile()
-    {
-        static juce::Image img = []
-        {
-            juce::Image im (juce::Image::RGB, 8, 8, false);
-            for (int y = 0; y < 8; ++y)
-                for (int x = 0; x < 8; ++x)
-                {
-                    const bool lighter = (((x / 4) + (y / 4)) & 1) == 0;
-                    int v = 9 + (lighter ? 5 : 0);
-                    if (lighter  && (((x + y) & 3) == 1)) v += 3;
-                    if (!lighter && (((x - y) & 3) == 1)) v += 2;
-                    im.setPixelAt (x, y, juce::Colour::fromRGB ((juce::uint8) v, (juce::uint8) v, (juce::uint8) (v + 1)));
-                }
-            return im;
-        }();
-        return img;
-    }
-
-
-    inline float easeOut (float t) { t = juce::jlimit (0.0f, 1.0f, t); return 1.0f - std::pow (1.0f - t, 3.0f); }
+    // ---- shared assets ------------------------------------------------------------------------------------------
+    // Typefaces, logo images and sprite caches. These used to be function-local statics. A static juce::Image or
+    // Typeface lives until the plugin DLL is unloaded, and on Windows that happens AFTER JUCE and the graphics device
+    // have shut down, so the host crashed while closing a project that contained PARTIKL. They now live in a
+    // SharedResourcePointer held by the editor: built with the first editor, released on the message thread when the
+    // last editor closes. (EditorContent keeps one alive for as long as any PARTIKL window exists.)
 
     // Pre-baked dot sprites (core + diffused glow): 24 spectral colour bins + 1 grey, 3 size classes.
     // Drawing one sprite per dot is much cheaper than gradients/ellipses per dot every frame.
@@ -193,7 +86,114 @@ namespace Theme
                 }
         }
     };
-    inline const DotSprites& dotSprites() { static DotSprites d; return d; }
+
+    struct Assets
+    {
+        struct Scaled { const void* key; int w, h; juce::Image img; };
+
+        juce::Typeface::Ptr faces[4];
+        juce::Image mark, logo, glow, carbon;      // header wordmark, about-panel logo, soft round glow (alpha only), carbon twill tile
+        DotSprites dots;
+        std::vector<Scaled> scaled;                // smoothScaled() cache
+
+        Assets()
+        {
+            faces[0] = juce::Typeface::createSystemTypefaceFor (BinaryData::PoppinsLight_ttf,   (size_t) BinaryData::PoppinsLight_ttfSize);
+            faces[1] = juce::Typeface::createSystemTypefaceFor (BinaryData::PoppinsRegular_ttf, (size_t) BinaryData::PoppinsRegular_ttfSize);
+            faces[2] = juce::Typeface::createSystemTypefaceFor (BinaryData::PoppinsMedium_ttf,  (size_t) BinaryData::PoppinsMedium_ttfSize);
+            faces[3] = juce::Typeface::createSystemTypefaceFor (BinaryData::PoppinsBold_ttf,    (size_t) BinaryData::PoppinsBold_ttfSize);
+
+            mark = juce::ImageCache::getFromMemory (BinaryData::partikl_mark_png, BinaryData::partikl_mark_pngSize);
+            logo = juce::ImageCache::getFromMemory (BinaryData::partikl_logo_png, BinaryData::partikl_logo_pngSize);
+
+            glow = juce::Image (juce::Image::ARGB, 64, 64, true);
+            for (int y = 0; y < 64; ++y)
+                for (int x = 0; x < 64; ++x)
+                {
+                    const float d = std::sqrt (((float) x - 31.5f) * ((float) x - 31.5f) + ((float) y - 31.5f) * ((float) y - 31.5f)) / 31.5f;
+                    const float a = d >= 1.0f ? 0.0f : std::pow (1.0f - d, 2.4f);
+                    glow.setPixelAt (x, y, juce::Colour::fromFloatRGBA (1.0f, 1.0f, 1.0f, a));
+                }
+
+            carbon = juce::Image (juce::Image::RGB, 8, 8, false);
+            for (int y = 0; y < 8; ++y)
+                for (int x = 0; x < 8; ++x)
+                {
+                    const bool lighter = (((x / 4) + (y / 4)) & 1) == 0;
+                    int v = 9 + (lighter ? 5 : 0);
+                    if (lighter  && (((x + y) & 3) == 1)) v += 3;
+                    if (!lighter && (((x - y) & 3) == 1)) v += 2;
+                    carbon.setPixelAt (x, y, juce::Colour::fromRGB ((juce::uint8) v, (juce::uint8) v, (juce::uint8) (v + 1)));
+                }
+        }
+    };
+
+    // Valid while an editor (EditorContent::themeAssets) is alive - every caller is editor paint / layout code.
+    inline Assets& assets() { juce::SharedResourcePointer<Assets> a; return *a; }
+
+    // Poppins is embedded, so the text looks identical on every machine.
+    enum Weight { light = 0, regular = 1, medium = 2, bold = 3 };
+    inline juce::Typeface::Ptr typeface (Weight w) { return assets().faces[(int) w]; }
+
+    inline juce::Font font (float h, Weight w)  { return juce::Font (juce::FontOptions (typeface (w)).withHeight (h)); }
+    inline juce::Font font (float h, bool emphasis = false) { return font (h, emphasis ? medium : regular); }
+
+    // Downscale in 2x steps first: a single big downscale aliases badly and made the logo look crunchy.
+    inline juce::Image smoothScaled (const juce::Image& src, int w, int h)
+    {
+        auto& cache = assets().scaled;
+        for (auto& e : cache) if (e.key == src.getPixelData().get() && e.w == w && e.h == h) return e.img;
+        juce::Image cur = src;
+        while (cur.getWidth() > w * 2 && cur.getHeight() > h * 2)
+            cur = cur.rescaled (cur.getWidth() / 2, cur.getHeight() / 2, juce::Graphics::mediumResamplingQuality);
+        cur = cur.rescaled (w, h, juce::Graphics::highResamplingQuality);
+        if (cache.size() > 8) cache.erase (cache.begin());
+        cache.push_back ({ src.getPixelData().get(), w, h, cur });
+        return cur;
+    }
+
+    inline const juce::Image& logoMark() { return assets().mark; }    // wordmark + particle wave (header)
+    inline const juce::Image& logo()     { return assets().logo; }
+
+    inline float textWidth (const juce::Font& f, const juce::String& s)
+    {
+        juce::GlyphArrangement ga;
+        ga.addLineOfText (f, s, 0.0f, 0.0f);
+        return ga.getBoundingBox (0, -1, true).getWidth();
+    }
+
+    // letter-spaced text (the Fusion-X look for captions)
+    inline void drawSpaced (juce::Graphics& g, const juce::String& s, juce::Rectangle<float> r,
+                            juce::Justification j, float spacing, const juce::Font& f)
+    {
+        g.setFont (f);
+        float total = 0.0f;
+        juce::Array<float> w;
+        for (int i = 0; i < s.length(); ++i)
+        {
+            const float cw = textWidth (f, s.substring (i, i + 1)) + (s[i] == ' ' ? f.getHeight() * 0.18f : 0.0f);
+            w.add (cw);
+            total += cw + (i < s.length() - 1 ? spacing : 0.0f);
+        }
+        float x = j.testFlags (juce::Justification::horizontallyCentred) ? r.getCentreX() - total * 0.5f
+                : j.testFlags (juce::Justification::right) ? r.getRight() - total : r.getX();
+        for (int i = 0; i < s.length(); ++i)
+        {
+            g.drawText (s.substring (i, i + 1), juce::Rectangle<float> (x - 2.0f, r.getY(), w[i] + 4.0f, r.getHeight()),
+                        juce::Justification::centred, false);
+            x += w[i] + spacing;
+        }
+    }
+
+    // soft round glow used for dots (white, alpha only) - tinted at draw time
+    inline const juce::Image& glowSprite()  { return assets().glow; }
+
+    // carbon-fibre twill tile
+    inline const juce::Image& carbonTile()  { return assets().carbon; }
+
+    inline float easeOut (float t) { t = juce::jlimit (0.0f, 1.0f, t); return 1.0f - std::pow (1.0f - t, 3.0f); }
+
+    inline const DotSprites& dotSprites() { return assets().dots; }
 
     inline juce::String fmtHz (float hz)
     {
