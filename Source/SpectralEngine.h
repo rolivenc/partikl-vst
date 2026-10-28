@@ -101,6 +101,12 @@ public:
 private:
     void processFrame() noexcept;
     void rebuildWindow();
+    void rebuildBandMask (float lowHz, float highHz) noexcept;
+
+    // MIDI note -> frequency / FFT bin tables (rebuilt with the window or sample rate), covering every note a bin can map to
+    static constexpr int noteLo = -48, noteCount = 256;
+    float noteHzOf (int n) const noexcept  { const int i = n - noteLo; return (unsigned) i < (unsigned) noteCount ? noteHz[i]  : ht::midiToHz ((float) n); }
+    float noteBinOf (int n) const noexcept { const int i = n - noteLo; return (unsigned) i < (unsigned) noteCount ? noteBin[i] : ht::midiToHz ((float) n) / binHzCached; }
 
     static constexpr int maxBins = maxSize / 2 + 1;
 
@@ -118,11 +124,17 @@ private:
     float fftData[2 * maxSize] {};
 
     float Xre[maxBins] {}, Xim[maxBins] {}, Yre[maxBins] {}, Yim[maxBins] {};
-    float mask[maxBins] {}, trueBin[maxBins] {}, magnitude[maxBins] {}, lastPhase[maxBins] {};
+    float mask[maxBins] {}, trueBin[maxBins] {}, energy[maxBins] {}, lastPhase[maxBins] {};
     float acc[maxBins] {}, wt[maxBins] {}, anchorBest[maxBins] {};
     int   anchorNote[maxBins] {};
     float cumAll[maxBins + 2] {}, cumW[maxBins + 2] {};
     int   loIdx[maxBins] {}, hiIdx[maxBins] {};          // +-1/4 octave smoothing window per bin
+
+    // cached per window size / sample rate / band setting (the band mask only changes when Low / High cut move)
+    float binHzCached = 1.0f, midiAtBin1 = 0.0f;         // midiAtBin1 = MIDI pitch of a partial at exactly bin 1
+    float maskLowHz = -1.0f, maskHighHz = -1.0f;
+    float noteHz[noteCount] {}, noteBin[noteCount] {}, noteLog2k[noteCount] {};   // noteLog2k = log2 (Hz / 1 kHz), for the Tone tilt
+    int   slotBin[numSlots] {};
 
     // per-line state (indexed by MIDI note)
     float ampState[maxLines] {};

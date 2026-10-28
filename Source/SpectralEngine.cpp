@@ -14,14 +14,37 @@ namespace
         return t * t * (3.0f - 2.0f * t);
     }
 
-    // Hann main-lobe kernel (window starting at n = 0), normalised to 1 at delta = 0.
-    // Complex value is  e^{-i pi delta} * sinc(delta) / (1 - delta^2)
-    inline float hannKernel (float d) noexcept
+    /*  Adds one windowed sinusoid (bin position f, amplitude a0, phase ph) to a spectrum as the exact Hann
+        main-lobe kernel over the 4 nearest bins:   a0 * e^{i (ph - pi d)} * sin(pi d) / (pi d (1 - d^2)),  d = bin - f.
+        Neighbouring bins differ by d + 1, which flips the sign of both e^{-i pi d} and sin(pi d); the two flips
+        cancel, so ONE sin + ONE sincos cover all 4 bins (was 12 trig calls per partial). Only the two removable
+        singularities (d = 0 -> 1, |d| = 1 -> 0.5) keep the alternating sign.                                      */
+    inline void addPartial (float* re, float* im, int half, float f, float a0, float ph) noexcept
     {
-        const float ad = std::abs (d);
-        if (ad < 1.0e-4f)                   return 1.0f;
-        if (std::abs (ad - 1.0f) < 1.0e-4f) return 0.5f;
-        return std::sin (pi * d) / (pi * d * (1.0f - d * d));
+        const int first = (int) std::floor (f) - 1;
+        const float d0 = (float) first - f;                    // in (-2, -1]
+        const float c0 = std::cos (ph - pi * d0), s0 = std::sin (ph - pi * d0);
+        const float sinPiD0 = std::sin (pi * d0);
+        const float A = a0 * sinPiD0 * (1.0f / pi);
+        float sign = 1.0f;
+        for (int i = 0; i < 4; ++i, sign = -sign)
+        {
+            const int jj = first + i;
+            if (jj < 1 || jj >= half) continue;
+            const float d = d0 + (float) i, ad = std::abs (d);
+            float kre, kim;
+            if (ad < 1.0e-4f)                        { kre = sign * c0;        kim = sign * s0; }
+            else if (std::abs (ad - 1.0f) < 1.0e-4f) { kre = sign * 0.5f * c0; kim = sign * 0.5f * s0; }
+            else
+            {
+                const float inv = 1.0f / (d * (1.0f - d * d));
+                re[jj] += A * c0 * inv;
+                im[jj] += A * s0 * inv;
+                continue;
+            }
+            re[jj] += a0 * kre;
+            im[jj] += a0 * kim;
+        }
     }
 }
 
@@ -41,6 +64,7 @@ SpectralEngine::SpectralEngine()
 void SpectralEngine::prepare (double sr)
 {
     sampleRate = sr;
+    rebuildWindow();                                   // bin-dependent tables depend on the rate too
     reset();
 }
 
@@ -69,6 +93,35 @@ void SpectralEngine::rebuildWindow()
         hiIdx[k] = juce::jmin (half, juce::jmax (loIdx[k], (int) std::ceil ((float) k * 1.1892f)));
     }
     loIdx[0] = hiIdx[0] = 0;
+
+    // note / slot tables for this window size and rate
+    const double sr = sampleRate > 1000.0 ? sampleRate : 44100.0;
+    binHzCached = (float) (sr / (double) size);
+    midiAtBin1 = ht::hzToMidi (binHzCached);
+    for (int i = 0; i < noteCount; ++i)
+    {
+        const float hz = ht::midiToHz ((float) (i + noteLo));
+        noteHz[i]    = hz;
+        noteBin[i]   = hz / binHzCached;
+        noteLog2k[i] = std::log2 (hz * 0.001f);
+    }
+    for (int s = 0; s < numSlots; ++s)
+        slotBin[s] = juce::jlimit (1, half - 1, (int) std::lround (slotFrequency (s) / binHzCached));
+
+    maskLowHz = maskHighHz = -1.0f;                    // force the band mask to be rebuilt
+}
+
+void SpectralEngine::rebuildBandMask (float lowHz, float highHz) noexcept
+{
+    maskLowHz = lowHz; maskHighHz = highHz;
+    const float edge = 1.0f / 6.0f;                    // half transition width in octaves
+    const float invLow = 1.0f / lowHz, invHigh = 1.0f / highHz;
+    for (int k = 0; k <= size / 2; ++k)
+    {
+        const float f = juce::jmax (1.0f, (float) k * binHzCached);
+        mask[k] = smoothstep (-edge, edge, std::log2 (f * invLow))
+                * (1.0f - smoothstep (-edge, edge, std::log2 (f * invHigh)));
+    }
 }
 
 void SpectralEngine::reset()
@@ -98,7 +151,7 @@ void SpectralEngine::processFrame() noexcept
 {
     const int N = size, half = N / 2;
     if (! (sampleRate > 1000.0)) return;                           // not prepared (or a bogus rate): stay silent instead of dividing by 0
-    const float binHz = (float) sampleRate / (float) N;
+    const float binHz = binHzCached;
     const float expct = twoPi * (float) hop / (float) N;
     const float devToBins = (float) N / (twoPi * (float) hop);     // = overlap / 2pi
 
@@ -115,7 +168,8 @@ void SpectralEngine::processFrame() noexcept
     {
         Xre[k] = fftData[2 * k];
         Xim[k] = fftData[2 * k + 1];
-        cumAll[k + 1] = cumAll[k] + Xre[k] * Xre[k] + Xim[k] * Xim[k];
+        energy[k] = Xre[k] * Xre[k] + Xim[k] * Xim[k];
+        cumAll[k + 1] = cumAll[k] + energy[k];
     }
 
     // ---- settings snapshot -------------------------------------------------
@@ -125,6 +179,8 @@ void SpectralEngine::processFrame() noexcept
     ts.custom = params.customOn;
     ts.customMask = (uint16_t) params.customMask;
     ts.rebuild();
+    ht::NearestChord nearestOf;
+    nearestOf.build (ts);
 
     const float depth  = juce::jlimit (0.0f, 1.0f, params.depth);
     const float focus  = juce::jlimit (0.0f, 1.0f, params.focus);
@@ -139,20 +195,15 @@ void SpectralEngine::processFrame() noexcept
 
     const float lowHz  = juce::jlimit (20.0f, 20000.0f, params.lowCutHz);
     const float highHz = juce::jlimit (lowHz, 20000.0f, params.highCutHz);
-    const float edge   = 1.0f / 6.0f;                               // half transition width in octaves
+    if (lowHz != maskLowHz || highHz != maskHighHz)
+        rebuildBandMask (lowHz, highHz);
 
-    for (int k = 0; k <= half; ++k)
-    {
-        const float f = juce::jmax (1.0f, (float) k * binHz);
-        mask[k] = smoothstep (-edge, edge, std::log2 (f / lowHz))
-                * (1.0f - smoothstep (-edge, edge, std::log2 (f / highHz)));
-        Yre[k] = Yim[k] = 0.0f;
-        Gre[k] = Gim[k] = 0.0f;
-        acc[k] = 0.0f;
-        wt[k] = 0.0f;
-        anchorBest[k] = 0.0f;
-        anchorNote[k] = -1;
-    }
+    const size_t nb = (size_t) half + 1;
+    std::fill_n (Yre, nb, 0.0f);  std::fill_n (Yim, nb, 0.0f);
+    std::fill_n (Gre, nb, 0.0f);  std::fill_n (Gim, nb, 0.0f);
+    std::fill_n (acc, nb, 0.0f);  std::fill_n (wt, nb, 0.0f);
+    std::fill_n (anchorBest, nb, 0.0f);
+    std::fill_n (anchorNote, nb, -1);
 
     // ---- true-frequency estimation, capture weights, bin -> chord-tone assignment ----
     bool grainFrameActive = false;
@@ -161,8 +212,7 @@ void SpectralEngine::processFrame() noexcept
     for (int k = 1; k < half; ++k)
     {
         const float re = Xre[k], im = Xim[k];
-        const float e = re * re + im * im;
-        const float mag = std::sqrt (e);
+        const float e = energy[k];
         const float ph = std::atan2 (im, re);
 
         float d = ph - lastPhase[k] - (float) k * expct;
@@ -171,14 +221,14 @@ void SpectralEngine::processFrame() noexcept
 
         const float tb = juce::jmax (0.5f, (float) k + d * devToBins);
         trueBin[k] = tb;
-        magnitude[k] = mag;
 
         float eW = 0.0f;
         const float m = mask[k];
         if (needLines && m > 1.0e-4f && e > 1.0e-16f)
         {
-            const float midi = ht::hzToMidi (tb * binHz);
-            const float nearest = ht::nearestChordMidi (midi, ts);
+            const float midi = midiAtBin1 + 12.0f * std::log2 (tb);          // = hzToMidi (tb * binHz)
+            const int   nearestNote = nearestOf.nearest (midi);
+            const float nearest = (float) nearestNote;
 
             float w = 1.0f;
             if (! fullRange)
@@ -196,10 +246,9 @@ void SpectralEngine::processFrame() noexcept
             eW = e * m * m * w;
             if (eW > 0.0f)
             {
-                const float newBin = ht::midiToHz (nearest) / binHz;
-                const int jn = juce::jlimit (1, half - 1, (int) std::lround (newBin));
+                const int jn = juce::jlimit (1, half - 1, (int) std::lround (noteBinOf (nearestNote)));
                 acc[jn] += eW;
-                if (eW > anchorBest[jn]) { anchorBest[jn] = eW; anchorNote[jn] = (int) std::lround (nearest); }
+                if (eW > anchorBest[jn]) { anchorBest[jn] = eW; anchorNote[jn] = nearestNote; }
             }
         }
         cumW[k + 1] = cumW[k] + eW;
@@ -217,11 +266,11 @@ void SpectralEngine::processFrame() noexcept
         for (int n = 12; n < maxLines - 8; ++n)
         {
             if (! ts.isChordNote (n)) continue;
-            const float fHz = ht::midiToHz ((float) n);
+            const float fHz = noteHzOf (n);
             if (fHz < 20.0f) continue;
             if (fHz > 0.5f * (float) sampleRate) break;
 
-            const float bin = fHz / binHz;
+            const float bin = noteBinOf (n);
             const int anchor = juce::jlimit (1, half - 1, (int) std::lround (bin));
             const bool collides = (anchor == lastAnchor);           // two lines in one FFT bin (small windows)
             if (collides && anchorNote[anchor] != n) continue;      // keep the line that captured the most energy
@@ -256,19 +305,7 @@ void SpectralEngine::processFrame() noexcept
         const float ringTau = params.ring < 0.01f ? 0.0f : 0.05f + 2.5f * params.ring * params.ring;
         const float decay = ringTau > 0.0f ? std::exp (-(float) hop / ((float) sampleRate * ringTau)) : 0.0f;
 
-        auto addPartial = [&] (float* re, float* im, float f, float a0, float ph)
-        {
-            const int first = (int) std::floor (f) - 1;
-            for (int jj = first; jj <= first + 3; ++jj)
-            {
-                if (jj < 1 || jj >= half) continue;
-                const float delta = (float) jj - f;
-                const float a = a0 * hannKernel (delta);
-                const float phase = ph - pi * delta;
-                re[jj] += a * std::cos (phase);
-                im[jj] += a * std::sin (phase);
-            }
-        };
+        const float toneExp = tone * (1.0f / 6.0206f);
 
         float lineAmp[maxLines] = {};
 
@@ -284,8 +321,8 @@ void SpectralEngine::processFrame() noexcept
             if (amp < 1.0e-9f || depth <= 0.0f) continue;
             if (zl) amp *= mask[L.anchor];                       // zero-latency: the band limit is applied to the tuned layer itself
 
-            const float fHz = L.bin * binHz;
-            amp *= tunedGain * voiceNorm * std::pow (fHz * 0.001f, tone * (1.0f / 6.0206f));
+            amp *= tunedGain * voiceNorm;
+            if (toneExp != 0.0f) amp *= std::exp2 (toneExp * noteLog2k[L.note - noteLo]);   // = (fHz / 1 kHz)^(tone / 6.02)
 
             for (int v = 0; v < V; ++v)
             {
@@ -299,7 +336,7 @@ void SpectralEngine::processFrame() noexcept
                 const float f = L.bin * std::exp2 (off * (1.0f / 1200.0f));
                 voicePhase[idx] = wrapPhase (voicePhase[idx] + expct * f);
 
-                addPartial (Yre, Yim, f, amp, voicePhase[idx]);
+                addPartial (Yre, Yim, half, f, amp, voicePhase[idx]);
             }
         }
 
@@ -362,9 +399,9 @@ void SpectralEngine::processFrame() noexcept
                 const float uu = ((float) g.age + 0.5f) / (float) g.len;                  // percussive shimmer envelope
                 const float env = uu < 0.15f ? 0.5f - 0.5f * std::cos (pi * uu / 0.15f)
                                              : 0.5f + 0.5f * std::cos (pi * (uu - 0.15f) / 0.85f);
-                const float tg = std::pow (g.bin * binHz * 0.001f, params.toneDbPerOct * (1.0f / 6.0206f));
+                const float tg = toneExp != 0.0f ? std::exp2 (toneExp * std::log2 (g.bin * binHz * 0.001f)) : 1.0f;
                 g.phase = wrapPhase (g.phase + expct * g.bin);
-                addPartial (Gre, Gim, g.bin, g.amp * env * norm * tg, g.phase);
+                addPartial (Gre, Gim, half, g.bin, g.amp * env * norm * tg, g.phase);
                 grainFrameActive = true;
                 if (++g.age >= g.len) g.active = false;
             }
@@ -378,10 +415,12 @@ void SpectralEngine::processFrame() noexcept
     }
     else
     {
+        const float dryFull = std::cos (depth * halfPi);                // wt is 0 or 1 for most bins: skip the cos there
         for (int k = 0; k <= half; ++k)
         {
             const float m = mask[k];
-            const float dryIn = depth > 0.0f ? std::cos (depth * wt[k] * halfPi) : 1.0f;
+            const float w = wt[k];
+            const float dryIn = (depth <= 0.0f || w == 0.0f) ? 1.0f : w == 1.0f ? dryFull : std::cos (depth * w * halfPi);
             const float dryW = m * dryIn + (1.0f - m) * outsideKeep;
             const float wetRe = Yre[k] + Xre[k] * dryW;
             const float wetIm = Yim[k] + Xim[k] * dryW;
@@ -396,12 +435,13 @@ void SpectralEngine::processFrame() noexcept
     if (publishViz)
     {
         const float refMag = (float) N * 0.25f;
+        const float invRef = 1.0f / refMag;
         for (int s = 0; s < numSlots; ++s)
         {
-            const int k = juce::jlimit (1, half - 1, (int) std::lround (slotFrequency (s) / binHz));
+            const int k = slotBin[s];
             const float offset = 12.0f * std::log2 (trueBin[k] / (float) k);
             vizOffset[s].store (juce::jlimit (-3.0f, 3.0f, offset), std::memory_order_relaxed);
-            vizLevel[s].store (20.0f * std::log10 (magnitude[k] / refMag + 1.0e-7f), std::memory_order_relaxed);
+            vizLevel[s].store (20.0f * std::log10 (std::sqrt (energy[k]) * invRef + 1.0e-7f), std::memory_order_relaxed);
         }
     }
 

@@ -13,6 +13,7 @@ public:
         : apvts (s), live (liveEngine), ids (std::move (paramIds))
     {
         setInterceptsMouseClicks (false, false);
+        for (auto* id : ids) prms.push_back (apvts.getParameter (id));
         cur.assign (ids.size(), 0.0f);
         tgt.assign (ids.size(), 0.0f);
         pullTargets();
@@ -39,7 +40,7 @@ protected:
     juce::AudioProcessorValueTreeState& apvts;
 
 private:
-    void pullTargets() { for (size_t i = 0; i < ids.size(); ++i) tgt[i] = apvts.getParameter (ids[i])->getValue(); }
+    void pullTargets() { for (size_t i = 0; i < prms.size(); ++i) tgt[i] = prms[i]->getValue(); }
 
     void updateLive (float dt)
     {
@@ -81,6 +82,7 @@ private:
 
     const SpectralEngine* live;
     std::vector<const char*> ids;
+    std::vector<juce::RangedAudioParameter*> prms;
     std::vector<float> cur, tgt;
     std::array<float, numBands> bands;
     float act = 0.0f;

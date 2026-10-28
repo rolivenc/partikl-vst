@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # PARTIKL - macOS installer (.pkg). Run from the repo root after a Release build:
-#   packaging/macos/build_pkg.sh 1.4.0
+#   packaging/macos/build_pkg.sh 1.0.0
 # Installs:
 #   /Library/Audio/Plug-Ins/VST3/PARTIKL.vst3                               (all users, every host scans here)
 #   /Library/Application Support/Soundkiller/PARTIKL/Factory Presets/*.partikl  (shared copy)
@@ -40,6 +40,10 @@ while $PB -c "Print :$i" "$WORK/component.plist" >/dev/null 2>&1; do
   # VST3 bundles often have no BundleIsRelocatable key at all - add it, or set it if present
   $PB -c "Set :$i:BundleIsRelocatable false" "$WORK/component.plist" 2>/dev/null \
     || $PB -c "Add :$i:BundleIsRelocatable bool false" "$WORK/component.plist"
+  # Always replace the installed plugin, even when it reports a HIGHER version (testers who have the old 1.4.x
+  # builds would otherwise keep them: the 1.0.0 release numbering restarts below them).
+  $PB -c "Set :$i:BundleIsVersionChecked false" "$WORK/component.plist" 2>/dev/null \
+    || $PB -c "Add :$i:BundleIsVersionChecked bool false" "$WORK/component.plist"
   i=$((i + 1))
 done
 echo "Marked $i bundle(s) as non-relocatable"

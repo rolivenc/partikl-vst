@@ -1,6 +1,6 @@
 # PARTIKL  (JUCE 8 · VST3)
 
-**Spectral Harmonic Tuner** by Soundkiller. v1.4 - PARTIKL branding, Poppins type, refined knobs, grouped
+**Spectral Harmonic Tuner** by Soundkiller. v1.0.0 (first release) - PARTIKL branding, Poppins type, refined knobs, grouped
 layout with a collapsible Advanced panel, and a **Zero Latency** mode (default) next to the **Hi-Quality** mode.
 
 PARTIKL measures the true frequency of every partial in the signal and pulls it onto the nearest tone of the

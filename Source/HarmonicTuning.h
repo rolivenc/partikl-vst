@@ -122,6 +122,34 @@ namespace ht
         bool isChordPitchClass (int pc) const noexcept { return isChordNote (pc); }
     };
 
+    // Same answer as nearestChordMidi() below, from a 12-entry table built once per settings change instead of
+    // a 24-step search per call (the DSP asks this for every FFT bin of every frame).
+    struct NearestChord
+    {
+        int root = 0;
+        int8_t down[12] {}, up[12] {};          // distance to the chord tone at/below and above, by (note - root) mod 12
+
+        void build (const TuningSettings& s) noexcept
+        {
+            root = s.root;
+            for (int pc = 0; pc < 12; ++pc)
+            {
+                int dn = 12, upv = 13;           // same fallbacks as nearestChordMidi
+                for (int c = 0;  c <= 12; ++c) if (s.isChordNote (root + pc - c)) { dn = c; break; }
+                for (int c = 1;  c <= 12; ++c) if (s.isChordNote (root + pc + c)) { upv = c; break; }
+                down[pc] = (int8_t) dn;
+                up[pc]   = (int8_t) upv;
+            }
+        }
+        int nearest (float midi) const noexcept
+        {
+            const int base = (int) std::floor (midi);
+            const int pc = ((base - root) % 12 + 12) % 12;
+            const int d = base - down[pc], u = base + up[pc];
+            return (midi - (float) d <= (float) u - midi) ? d : u;
+        }
+    };
+
     // Nearest chord tone (integer MIDI note, any octave) to a fractional MIDI pitch.
     inline float nearestChordMidi (float midi, const TuningSettings& s) noexcept
     {

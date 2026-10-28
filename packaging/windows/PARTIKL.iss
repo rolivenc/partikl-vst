@@ -1,5 +1,5 @@
 ; PARTIKL - Windows installer (Inno Setup 6)
-; Built by CI:  iscc /DAppVersion=1.4.0 packaging\windows\PARTIKL.iss
+; Built by CI:  iscc /DAppVersion=1.0.0 packaging\windows\PARTIKL.iss
 ; Installs the VST3 into the standard shared folder every host scans:  C:\Program Files\Common Files\VST3
 
 #ifndef AppVersion

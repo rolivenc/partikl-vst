@@ -27,6 +27,7 @@ public:
             d.px = r.nextFloat() * 6.28f;  d.py = r.nextFloat() * 6.28f;  d.px2 = r.nextFloat() * 6.28f;
             d.sx = 0.25f + r.nextFloat() * 0.7f;  d.sy = 0.12f + r.nextFloat() * 0.45f;  d.sx2 = 0.5f + r.nextFloat() * 1.1f;
             d.slot = r.nextInt (SpectralEngine::numSlots);
+            d.slotMidi = ht::hzToMidi (SpectralEngine::slotFrequency (d.slot));
             d.thr = r.nextFloat() * 0.88f;  d.rj = r.nextFloat() * 2.0f - 1.0f;
         }
     }
@@ -43,8 +44,10 @@ public:
 
         const auto inner = area.reduced (3.0f);
         const auto plot = inner.reduced (14.0f, 16.0f);
-        const auto ts = currentSettings();
+        ht::NearestChord nearestOf;
+        nearestOf.build (currentSettings());
         const auto ps = currentParams();
+        constexpr float inv2Log1000 = 1.0f / 9.965784284662087f;      // 1 / log2 (1000)
         const float t = (float) t0 * 0.001f;
         const auto& eng = proc.getVisualEngine();
         const auto& sp = Theme::dotSprites();
@@ -53,14 +56,13 @@ public:
         for (int i = 0; i < count; ++i)
         {
             auto& d = dots[(size_t) i];
-            const float slotHz = SpectralEngine::slotFrequency (d.slot);
             const float wander = 1.35f * std::sin (t * d.sx + d.px) + 0.65f * std::sin (t * d.sx2 + d.px2);
             const float measured = signalPresent ? eng.getVizOffsetSemitones (d.slot) : 0.0f;
-            const float rawMidi = ht::hzToMidi (slotHz) + wander * 0.85f + measured;
+            const float rawMidi = d.slotMidi + wander * 0.85f + measured;
 
             // same maths as the DSP: a dot is "tuned" with probability = Depth, only inside the band and Range window
             const float inBand = bandMask (ht::midiToHz (rawMidi), ps);
-            const float target = ht::nearestChordMidi (rawMidi, ts);
+            const float target = (float) nearestOf.nearest (rawMidi);
             const float distC = std::abs (rawMidi - target) * 100.0f;
             const float inRange = ps.rangeCents >= 599.0f ? 1.0f : 1.0f - smooth (ps.rangeCents * 0.6f, ps.rangeCents, distC);
             const float snap = smooth (d.thr, d.thr + 0.12f, ps.depth) * inBand * inRange;
@@ -72,7 +74,7 @@ public:
             const float targetLevel = signalPresent ? jlimit (0.0f, 1.0f, (eng.getVizLevelDb (d.slot) + 90.0f) / 55.0f) : 0.55f;
             d.level += levelCoef * (targetLevel - d.level);
 
-            const float fx = std::log (hz / 20.0f) / std::log (1000.0f);
+            const float fx = std::log2 (hz * (1.0f / 20.0f)) * inv2Log1000;
             const float x = plot.getX() + plot.getWidth() * fx;
             const float yN = 0.5f + 0.46f * std::sin (t * d.sy + d.py) * std::cos (t * d.sy * 0.37f + d.px);
             const float y = plot.getY() + plot.getHeight() * yN;
@@ -131,7 +133,7 @@ public:
     }
 
 private:
-    struct Dot { float px, py, px2, sx, sy, sx2, thr = 0.0f, rj = 0.0f, level = 0.5f; int slot = 0; };
+    struct Dot { float px, py, px2, sx, sy, sx2, thr = 0.0f, rj = 0.0f, level = 0.5f, slotMidi = 0.0f; int slot = 0; };
     struct ViewParams { float depth, rangeCents, spread, lowHz, highHz; };
 
     juce::Rectangle<float> plotArea() const { return getLocalBounds().toFloat().reduced (3.0f).reduced (14.0f, 16.0f); }
@@ -155,18 +157,16 @@ private:
     ht::TuningSettings currentSettings() const
     {
         ht::TuningSettings ts;
-        ts.root = (int) proc.apvts.getRawParameterValue (ParamID::key)->load();
-        ts.chord = (int) proc.apvts.getRawParameterValue (ParamID::chord)->load();
-        ts.custom = proc.apvts.getRawParameterValue (ParamID::custom)->load() > 0.5f;
-        ts.customMask = (uint16_t) juce::jlimit (1, 4095, (int) proc.apvts.getRawParameterValue (ParamID::customNotes)->load());
+        ts.root = (int) pKey->load();
+        ts.chord = (int) pChord->load();
+        ts.custom = pCustom->load() > 0.5f;
+        ts.customMask = (uint16_t) juce::jlimit (1, 4095, (int) pCustomNotes->load());
         ts.rebuild();
         return ts;
     }
     ViewParams currentParams() const
     {
-        return { proc.apvts.getRawParameterValue (ParamID::depth)->load() * 0.01f,
-                 proc.apvts.getRawParameterValue (ParamID::range)->load(),
-                 proc.apvts.getRawParameterValue (ParamID::spread)->load(), lowHz, highHz };
+        return { pDepth->load() * 0.01f, pRange->load(), pSpread->load(), lowHz, highHz };
     }
 
     // soft shaded areas outside the band (no hard lines) + grips; labels only while hovering / dragging
@@ -263,6 +263,14 @@ private:
     }
 
     PartiklAudioProcessor& proc;
+    // looked up once (a by-name lookup per paint, 60-120 times a second, adds up)
+    std::atomic<float>* const pKey        = proc.apvts.getRawParameterValue (ParamID::key);
+    std::atomic<float>* const pChord      = proc.apvts.getRawParameterValue (ParamID::chord);
+    std::atomic<float>* const pCustom     = proc.apvts.getRawParameterValue (ParamID::custom);
+    std::atomic<float>* const pCustomNotes= proc.apvts.getRawParameterValue (ParamID::customNotes);
+    std::atomic<float>* const pDepth      = proc.apvts.getRawParameterValue (ParamID::depth);
+    std::atomic<float>* const pRange      = proc.apvts.getRawParameterValue (ParamID::range);
+    std::atomic<float>* const pSpread     = proc.apvts.getRawParameterValue (ParamID::spread);
     juce::ParameterAttachment lowAtt, highAtt;
     float lowHz = 80.0f, highHz = 12000.0f;
     int dragging = 0, hover = 0, quality = 2, calmFrames = 0;
