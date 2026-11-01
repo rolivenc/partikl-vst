@@ -9,7 +9,7 @@
 // The product ID is not secret: Gumroad's verify endpoint only answers whether a key belongs to that product.
 namespace LicenseConfig
 {
-    inline constexpr const char* gumroadProductId = "";                 // e.g. "SDGgCnivv6gTTHfVRfUBxQ=="
+    inline constexpr const char* gumroadProductId = "-Xpzzlglio5jpQkUk7AoBw==";
     inline constexpr const char* storeUrl         = "";                 // e.g. "https://soundkiller.gumroad.com/l/partikl"
     inline constexpr const char* libraryUrl       = "https://app.gumroad.com/library";   // where buyers find their key again
     inline constexpr const char* verifyEndpoint   = "https://api.gumroad.com/v2/licenses/verify";
