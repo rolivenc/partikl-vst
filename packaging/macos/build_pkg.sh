@@ -28,6 +28,11 @@ for f in "$HERE/../presets/factory/"*.partikl; do
   cp "$f" "$ROOT/Library/Application Support/Soundkiller/PARTIKL/Factory Presets/"
 done
 
+# license, credits and read-me
+for f in EULA.txt THIRD_PARTY_NOTICES.txt OFL-Poppins.txt "READ ME.txt"; do
+  cp "$HERE/../../docs/$f" "$ROOT/Library/Application Support/Soundkiller/PARTIKL/"
+done
+
 cp "$HERE/postinstall" "$WORK/scripts/postinstall"
 chmod +x "$WORK/scripts/postinstall"
 
@@ -56,7 +61,16 @@ pkgbuild --root "$ROOT" \
          --install-location / \
          "$WORK/PARTIKL-vst3.pkg"
 
-productbuild --package "$WORK/PARTIKL-vst3.pkg" \
+# product archive with a read-me page and a license agreement the user must accept
+RES="$WORK/resources"
+mkdir -p "$RES"
+cp "$HERE/../../docs/EULA.txt" "$RES/EULA.txt"
+cp "$HERE/../../docs/READ ME.txt" "$RES/README.txt"
+productbuild --synthesize --package "$WORK/PARTIKL-vst3.pkg" "$WORK/distribution.xml"
+perl -0pi -e 's|(<installer-gui-script[^>]*>)|$1\n    <title>PARTIKL</title>\n    <readme file="README.txt"/>\n    <license file="EULA.txt"/>|' "$WORK/distribution.xml"
+productbuild --distribution "$WORK/distribution.xml" \
+             --resources "$RES" \
+             --package-path "$WORK" \
              --identifier com.soundkiller.partikl \
              --version "$VERSION" \
              "dist/PARTIKL-$VERSION-macOS.pkg"

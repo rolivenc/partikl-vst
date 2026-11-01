@@ -1,3 +1,5 @@
+// PARTIKL - Spectral Harmonic Tuner
+// Copyright (c) 2026 Rafael Olivencia (Soundkiller). All rights reserved.
 #pragma once
 #include "PluginProcessor.h"
 #include "PresetManager.h"
@@ -8,6 +10,7 @@
 #include "UI/KeyChordDock.h"
 #include "UI/Visuals.h"
 #include "UI/SpectrumView.h"
+#include "UI/ActivationOverlay.h"
 
 //==============================================================================
 // All GUI lives in this fixed-width (720 px) layer; the editor scales it with a transform for the size menu.
@@ -99,6 +102,7 @@ private:
 
     PopupHost host;
     KeyChordDock dock;                          // KEY / CHORD, docked over the texture strip
+    std::unique_ptr<ActivationOverlay> activation;   // covers everything until the licence is activated
 
     juce::Image bg, advBg;
     float bgScale = 0.0f;

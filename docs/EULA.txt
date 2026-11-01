@@ -1,0 +1,71 @@
+PARTIKL - END USER LICENSE AGREEMENT
+Copyright (c) 2026 Rafael Olivencia (Soundkiller). All rights reserved.
+
+Please read this agreement before installing or using PARTIKL ("the Software"). By installing, activating or
+using the Software you agree to these terms. If you do not agree, do not install or use the Software.
+
+1. LICENSE GRANT
+Rafael Olivencia, doing business as Soundkiller ("Soundkiller", "we", "us"), grants you, the person who bought a license (or received a license key from us), a
+non-exclusive, non-transferable, perpetual license to install and use the Software on up to three (3) computers
+that you own or personally use. The license is tied to the license key delivered with your purchase.
+
+2. YOUR MUSIC IS YOURS
+You may use the Software to create, perform, record, release and sell music and other audio, commercially or
+otherwise, with no royalties or credit owed to us. Audio you process with the Software belongs to you.
+
+3. RESTRICTIONS
+You may not:
+  a) share, publish, sell, rent, lend or give away your license key or the Software, in whole or in part;
+  b) let other people use your license, or use it on more computers than this agreement allows;
+  c) reverse engineer, decompile, disassemble or modify the Software, or bypass or interfere with its license
+     activation, except where applicable law expressly allows it despite this restriction;
+  d) remove or change any copyright, trademark or other notices in the Software;
+  e) redistribute the factory presets, graphics or other content included with the Software on their own.
+Presets you create yourself are yours to share.
+
+4. ACTIVATION
+The Software must be activated once, online, with your license key. Activation sends your license key to Gumroad
+(the store that processed your purchase) to confirm it is valid; it stores a small license file on your computer.
+After activation the Software does not need an internet connection and does not collect or send any other data.
+To move your license to a different computer, contact us through Gumroad.
+
+5. OWNERSHIP
+The Software is licensed, not sold. Soundkiller keeps all rights, title and interest in the Software, including
+its code, sound design, graphics and the PARTIKL name and logo. Any rights not expressly granted here are
+reserved.
+
+6. THIRD-PARTY COMPONENTS
+The Software contains third-party components (listed in THIRD_PARTY_NOTICES.txt) that are provided under their
+own licenses. Nothing in this agreement limits your rights under those licenses.
+
+7. UPDATES
+We may, but are not required to, provide updates. Updates are covered by this agreement unless they come with
+their own terms.
+
+8. REFUNDS
+Refunds are handled under the refund policy shown on the Software's store page at the time of purchase. A
+refunded or charged-back purchase ends this license, and its license key will no longer activate.
+
+9. NO WARRANTY
+THE SOFTWARE IS PROVIDED "AS IS" AND "AS AVAILABLE", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+INCLUDING BUT NOT LIMITED TO WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NON-INFRINGEMENT. WE DO NOT WARRANT THAT THE SOFTWARE WILL BE ERROR-FREE OR WORK WITH EVERY HOST OR SYSTEM.
+Always keep backups of your projects.
+
+10. LIMITATION OF LIABILITY
+TO THE MAXIMUM EXTENT PERMITTED BY LAW, SOUNDKILLER SHALL NOT BE LIABLE FOR ANY INDIRECT, INCIDENTAL, SPECIAL,
+CONSEQUENTIAL OR PUNITIVE DAMAGES, OR FOR ANY LOSS OF DATA, PROJECTS, PROFITS OR REVENUE, ARISING OUT OF OR
+RELATED TO THE SOFTWARE. OUR TOTAL LIABILITY SHALL NOT EXCEED THE AMOUNT YOU PAID FOR THE SOFTWARE. Some
+jurisdictions do not allow these limitations, so they may not fully apply to you.
+
+11. TERMINATION
+This license ends automatically if you break any of its terms. When it ends you must stop using the Software and
+delete all copies. Sections 2, 5, 9, 10 and 12 survive termination.
+
+12. GENERAL
+This agreement is governed by the laws of the Commonwealth of Puerto Rico and applicable United States federal
+law, without regard to conflict-of-law rules. If any part of it is found unenforceable, the rest stays in effect.
+This is the entire agreement between you and Rafael Olivencia (Soundkiller) about the Software.
+
+VST is a registered trademark of Steinberg Media Technologies GmbH. All other trademarks are the property of
+their respective owners.

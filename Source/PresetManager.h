@@ -1,3 +1,5 @@
+// PARTIKL - Spectral Harmonic Tuner
+// Copyright (c) 2026 Rafael Olivencia (Soundkiller). All rights reserved.
 #pragma once
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "PluginProcessor.h"

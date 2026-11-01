@@ -1,7 +1,10 @@
+// PARTIKL - Spectral Harmonic Tuner
+// Copyright (c) 2026 Rafael Olivencia (Soundkiller). All rights reserved.
 #include <juce_dsp/juce_dsp.h>
 #include "../Source/SpectralEngine.h"
 #include "../Source/StereoDelay.h"
 #include "../Source/ZeroLatencyPath.h"
+#include "../Source/License/LicenseCore.h"
 #include <cstdio>
 #include <cstring>
 #include <vector>
@@ -307,6 +310,30 @@ int main()
         p.feedback = 0.95f; p.width = 1.0f; p.tone = 0.5f; p.timeMs = 20; d.setParams (p); d.reset();
         for (int i = 0; i < 480000 && ok; ++i) { float ol, orr; d.process (r.nextFloat() * 2 - 1, r.nextFloat() * 2 - 1, ol, orr); if (! std::isfinite (ol) || std::abs (ol) > 20.0f) ok = false; if (i == 100000) { p.timeMs = 1500; d.setParams (p); } }
         CHECK (ok, "delay: 95%% feedback + ping-pong + time jumps stays finite and bounded");
+    }
+    {
+        std::printf ("\n-- licence --\n");
+        using namespace LicenseCore;
+        Record r; r.key = "85DB562A-C11D4B06-A2335A6B-8C079166"; r.email = "buyer@example.com"; r.activatedOn = "2026-11-01"; r.uses = 1;
+        const auto m = machineHash();
+        CHECK (m.length() == 64, "licence: machine hash is a SHA-256 (%d chars)", m.length());
+        CHECK (fromXml (toXml (r, m), m).has_value(), "licence: a written licence file reads back on the same computer");
+        CHECK (! fromXml (toXml (r, m), "other-machine").has_value(), "licence: a licence file copied to another computer is rejected");
+        CHECK (! fromXml (toXml (r, m).replace ("buyer@example.com", "thief@example.com"), m).has_value(), "licence: an edited licence file is rejected");
+        CHECK (! fromXml ("garbage", m).has_value(), "licence: garbage is rejected");
+        CHECK (looksLikeKey (" 85DB562A-C11D4B06-A2335A6B-8C079166 \n") && ! looksLikeKey ("hello world"), "licence: key shape check");
+
+        auto reply = [] (const char* json) { return juce::JSON::parse (juce::String (json)); };
+        auto ok = evaluate (reply (R"({"success":true,"uses":0,"purchase":{"email":"a@b.c","refunded":false,"chargebacked":false}})"), true);
+        CHECK (ok.ok && ok.email == "a@b.c", "licence: valid unused key passes the pre-check");
+        CHECK (! evaluate (reply (R"({"success":true,"uses":3,"purchase":{"refunded":false}})"), true).ok, "licence: 3 computers already -> refused before counting");
+        CHECK (evaluate (reply (R"({"success":true,"uses":3,"purchase":{"refunded":false}})"), false).ok, "licence: the 3rd activation itself is allowed");
+        CHECK (! evaluate (reply (R"({"success":true,"uses":4,"purchase":{}})"), false).ok, "licence: a 4th activation is refused");
+        CHECK (! evaluate (reply (R"({"success":true,"uses":0,"purchase":{"refunded":true}})"), true).ok, "licence: refunded purchase refused");
+        CHECK (! evaluate (reply (R"({"success":true,"uses":0,"purchase":{"chargebacked":true}})"), true).ok, "licence: charged-back purchase refused");
+        const auto bad = evaluate (reply (R"({"success":false,"message":"That license does not exist for the provided product."})"), true);
+        CHECK (! bad.ok && bad.message.contains ("wasn't found"), "licence: unknown key gives a friendly message");
+        CHECK (! evaluate (juce::var(), true).ok, "licence: empty reply refused");
     }
     std::printf ("\n%s (%d failure%s)\n", failures ? "TESTS FAILED" : "ALL TESTS PASSED", failures, failures == 1 ? "" : "s");
     return failures ? 1 : 0;

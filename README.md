@@ -1,5 +1,7 @@
 # PARTIKL  (JUCE 8 · VST3)
 
+Copyright (c) 2026 Rafael Olivencia (Soundkiller). All rights reserved. Proprietary - see `LICENSE`.
+
 **Spectral Harmonic Tuner** by Soundkiller. v1.0.0 (first release) - PARTIKL branding, Poppins type, refined knobs, grouped
 layout with a collapsible Advanced panel, and a **Zero Latency** mode (default) next to the **Hi-Quality** mode.
 
@@ -13,7 +15,7 @@ are re-harmonised. Spread, a chord-locked grain shimmer and a linked echo then w
 | **Header** | PARTIKL logo (click = About), preset bar (prev / list / next), **quality switch**, menu (UI size, About, preset folder) |
 | **TUNE** | Range - **Depth** - Focus |
 | **Centre** | Spectrum dots (drag the two grips for Low / High cut), Key (circle keyboard), Chord / Scale |
-| **COLOR** | Spread - **Envelope** - Tone |
+| **FOLLOW** | Spread - **Envelope** - Tone |
 | **TEXTURE** | Ring, Shimmer, Echo level |
 | **OUTPUT** | Mix, Output |
 | **ADVANCED** (collapsible) | Window size; shimmer Size / Density / Grain Pitch; echo Sync, Time or Rate, Feedback, Filter, Width, Feed |
@@ -40,7 +42,7 @@ resolution (the Advanced panel explains the lag in milliseconds). Quality and wi
 ## Controls
 | Control | What it does |
 |---|---|
-| **Key / Chord / Scale** | 33 entries: triads, sevenths, extended chords, scales. |
+| **Key / Chord / Scale** | Chromatic, plus Major / Minor / Extra chords and scales, or a Custom chord built from any notes. |
 | **Depth** | Level of the tuned layer. 0 % = untouched. |
 | **Range** | Only partials within this many cents of a chord tone are tuned (Full = every partial). |
 | **Focus** | 0 % tunes every bin; 100 % tunes only strong tonal peaks so texture and transients stay. |
@@ -76,7 +78,7 @@ A standalone app is built too (`--target PARTIKL_Standalone`).
 
 ## Tests
 `cmake --build build --target PartiklTests`, then run the produced `PartiklTests` executable: bit-exact bypass,
-all 33 chords/scales, octave-band level, depth, spread, range, focus, envelope, ring, band bypass, grains, delay,
+every chord/scale in all 12 keys, octave-band level, depth, spread, range, focus, envelope, ring, band bypass, grains, delay,
 fuzzing, plus the zero-latency path (0-sample bit-exact bypass, chord capture, out-of-band untouched, dry-tone removal)
 at all four window sizes.
 
@@ -86,5 +88,24 @@ into the plugin as binary data. Poppins © Indian Type Foundry, SIL Open Font Li
 
 ## Notes
 * Presets are small XML files in `<app data>/Soundkiller/PARTIKL/Presets/` (knobs only; key, chord, window and quality are never stored).
-* JUCE is GPLv3/commercial; the VST3 SDK bundled with JUCE is GPLv3/MIT. A closed-source release needs a JUCE licence.
+* JUCE 8 is AGPLv3 / JUCE licence. PARTIKL is closed source, so it ships under the JUCE licence (free Starter tier
+  while annual revenue stays under the Starter limit - check juce.com/legal before you outgrow it). The VST 3 SDK is MIT.
 * Adding chords: append an entry to `chordTable` in `Source/HarmonicTuning.h` (a bitmask of semitones, e.g. `bits(0,4,7)`).
+
+## Licensing (Gumroad, one-time activation)
+* `Source/License/LicenseConfig.h` holds the Gumroad **product ID** and store URL - fill these in before a release
+  build (Gumroad product -> "Generate a unique license key per sale" shows the ID). Max computers per key: 3.
+* First launch shows the activation screen; audio passes through untouched until a key is activated.
+* Activation = one online check (`POST api.gumroad.com/v2/licenses/verify`): first without counting, then counting
+  this computer. Refunded / charged-back / disputed purchases and keys already on 3 computers are refused.
+* On success a signed `license.xml`, bound to this computer, is written to
+  `~/Library/Application Support/Soundkiller/PARTIKL/` (macOS), `%APPDATA%\Soundkiller\PARTIKL\` (Windows),
+  `~/.config/Soundkiller/PARTIKL/` (Linux). PARTIKL never goes online again. Delete that file to test activation again.
+* To move a buyer to a new computer, reset their key's uses on Gumroad (or tell them to use a spare slot).
+* Linux builds need libcurl (`libcurl4-openssl-dev`) for the activation request.
+
+## Release files
+* `docs/EULA.txt` - end-user licence (shown and accepted in both installers)
+* `docs/THIRD_PARTY_NOTICES.txt`, `docs/OFL-Poppins.txt` - JUCE, VST 3 SDK (MIT), Poppins (OFL) credits
+* `docs/READ ME.txt` - install / activate / presets / uninstall for buyers
+Installed to `Program Files\Soundkiller\PARTIKL` (Windows) and `/Library/Application Support/Soundkiller/PARTIKL` (macOS).

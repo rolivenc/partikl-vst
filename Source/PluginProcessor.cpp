@@ -1,6 +1,9 @@
+// PARTIKL - Spectral Harmonic Tuner
+// Copyright (c) 2026 Rafael Olivencia (Soundkiller). All rights reserved.
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "UI/ParamWatch.h"
+#include "License/License.h"
 
 using namespace juce;
 
@@ -112,6 +115,7 @@ PartiklAudioProcessor::PartiklAudioProcessor()
     pDTone = raw (ParamID::dTone); pDWidth = raw (ParamID::dWidth); pDMix = raw (ParamID::dMix); pDFeed = raw (ParamID::dFeed);
 
     apvts.state.setProperty ("stateVer", stateVersion, nullptr);
+    License::load();                               // reads the licence file once per process
 
     engines[0].setPublishVisualData (true);
     engines[0].setGrainSeed (0x1111);
@@ -121,6 +125,7 @@ PartiklAudioProcessor::PartiklAudioProcessor()
 
 int PartiklAudioProcessor::reportedLatency() const noexcept
 {
+    if (! License::isActivated()) return 0;                                 // pass-through until activated
     return pQuality->load() > 0.5f ? engines[0].getLatencySamples() : 0;   // zero-latency mode keeps the dry path live
 }
 
@@ -224,6 +229,7 @@ void PartiklAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
         pendingLatency.store (reportedLatency());
         triggerAsyncUpdate();
     }
+    if (! License::isActivated()) return;           // not activated yet: audio passes through untouched
 
     const auto params = readParams();
     const bool zl = params.zeroLatency;

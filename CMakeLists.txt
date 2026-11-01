@@ -26,6 +26,7 @@ set_target_properties(PartiklAssets PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 juce_add_plugin(PARTIKL
     COMPANY_NAME "Soundkiller"
+    COMPANY_COPYRIGHT "Copyright (c) 2026 Rafael Olivencia (Soundkiller). All rights reserved."
     PLUGIN_MANUFACTURER_CODE Sndk
     PLUGIN_CODE Prtk
     FORMATS VST3 Standalone
@@ -34,6 +35,7 @@ juce_add_plugin(PARTIKL
     NEEDS_MIDI_INPUT FALSE
     NEEDS_MIDI_OUTPUT FALSE
     VST3_CATEGORIES Fx
+    NEEDS_CURL TRUE                  # Linux: licence activation talks to Gumroad over HTTPS (macOS / Windows use the OS)
     COPY_PLUGIN_AFTER_BUILD FALSE)
 
 target_sources(PARTIKL PRIVATE
@@ -41,10 +43,12 @@ target_sources(PARTIKL PRIVATE
     Source/PluginEditor.cpp    Source/PluginEditor.h
     Source/SpectralEngine.cpp  Source/SpectralEngine.h
     Source/HarmonicTuning.h Source/StereoDelay.h Source/ZeroLatencyPath.h Source/PresetManager.h
-    Source/UI/Theme.h Source/UI/Controls.h Source/UI/Popups.h Source/UI/Visuals.h Source/UI/Keybed.h Source/UI/SpectrumView.h Source/UI/ParamWatch.h)
+    Source/License/License.cpp Source/License/License.h Source/License/LicenseCore.h Source/License/LicenseConfig.h
+    Source/UI/Theme.h Source/UI/Controls.h Source/UI/Popups.h Source/UI/Visuals.h Source/UI/Keybed.h Source/UI/SpectrumView.h Source/UI/ParamWatch.h
+    Source/UI/KeyChordDock.h Source/UI/ActivationOverlay.h)
 
 target_compile_definitions(PARTIKL PUBLIC
-    JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0
+    JUCE_WEB_BROWSER=0 JUCE_VST3_CAN_REPLACE_VST2=0
     JUCE_DISPLAY_SPLASH_SCREEN=0 JUCE_REPORT_APP_USAGE=0)
 
 option(PARTIKL_SHOW_FPS "Draw an fps / paint-time readout in the spectrum view" OFF)
@@ -54,11 +58,11 @@ endif()
 
 # (no LTO: it made the link step very slow for no audible benefit)
 target_link_libraries(PARTIKL
-    PRIVATE PartiklAssets juce::juce_audio_utils juce::juce_dsp
+    PRIVATE PartiklAssets juce::juce_audio_utils juce::juce_dsp juce::juce_cryptography
     PUBLIC  juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
 
 # ---- headless DSP + processor tests:  cmake --build . --target PartiklTests ----
 juce_add_console_app(PartiklTests PRODUCT_NAME "PartiklTests")
 target_sources(PartiklTests PRIVATE Tests/EngineTests.cpp Source/SpectralEngine.cpp)
 target_compile_definitions(PartiklTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
-target_link_libraries(PartiklTests PRIVATE juce::juce_dsp juce::juce_recommended_config_flags)
+target_link_libraries(PartiklTests PRIVATE juce::juce_dsp juce::juce_cryptography juce::juce_recommended_config_flags)

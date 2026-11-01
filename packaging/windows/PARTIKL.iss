@@ -12,6 +12,10 @@ AppName=PARTIKL
 AppVersion={#AppVersion}
 AppVerName=PARTIKL {#AppVersion}
 AppPublisher=Soundkiller
+AppCopyright=Copyright (c) 2026 Rafael Olivencia (Soundkiller). All rights reserved.
+VersionInfoCopyright=Copyright (c) 2026 Rafael Olivencia (Soundkiller). All rights reserved.
+; license agreement page (must be accepted to install)
+LicenseFile=..\..\docs\EULA.txt
 ; the uninstaller lives here, NOT in the VST3 folder (hosts would scan it)
 DefaultDirName={commonpf64}\Soundkiller\PARTIKL
 DisableDirPage=yes
@@ -40,6 +44,12 @@ Source: "..\presets\factory\*.partikl"; DestDir: "{commonappdata}\Soundkiller\PA
     Flags: ignoreversion skipifsourcedoesntexist
 Source: "..\presets\factory\*.partikl"; DestDir: "{userdocs}\Soundkiller\PARTIKL\Presets\Factory"; \
     Flags: ignoreversion skipifsourcedoesntexist uninsneveruninstall
+
+; license, credits and read-me next to the uninstaller (Program Files\Soundkiller\PARTIKL)
+Source: "..\..\docs\EULA.txt";                DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\docs\THIRD_PARTY_NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\docs\OFL-Poppins.txt";         DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\docs\READ ME.txt";             DestDir: "{app}"; Flags: ignoreversion isreadme
 
 [Dirs]
 ; preset folders in Documents - kept on uninstall so nobody loses their presets

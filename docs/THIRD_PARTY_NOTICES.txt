@@ -1,0 +1,46 @@
+PARTIKL - THIRD-PARTY NOTICES
+Copyright (c) 2026 Rafael Olivencia (Soundkiller). All rights reserved.
+
+PARTIKL includes the following third-party software and fonts. Each is used under its own license, reproduced or
+referenced below.
+
+-------------------------------------------------------------------------------------------------------------------
+JUCE
+-------------------------------------------------------------------------------------------------------------------
+PARTIKL is built with the JUCE framework (https://juce.com), used under the JUCE End User Licence Agreement.
+JUCE is copyright (c) Raw Material Software Limited.
+
+-------------------------------------------------------------------------------------------------------------------
+VST 3 SDK
+-------------------------------------------------------------------------------------------------------------------
+VST is a registered trademark of Steinberg Media Technologies GmbH.
+VST 3 Plug-In SDK, used under the MIT License:
+
+MIT License
+
+Copyright (c) 2025, Steinberg Media Technologies GmbH
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+-------------------------------------------------------------------------------------------------------------------
+Poppins typeface
+-------------------------------------------------------------------------------------------------------------------
+Copyright 2020 The Poppins Project Authors (https://github.com/itfoundry/Poppins)
+Licensed under the SIL Open Font License, Version 1.1. The full license text is in OFL-Poppins.txt, installed
+next to this file.

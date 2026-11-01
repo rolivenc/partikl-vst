@@ -1,0 +1,30 @@
+PARTIKL by Soundkiller - Spectral Harmonic Tuner
+Copyright (c) 2026 Rafael Olivencia (Soundkiller). All rights reserved.
+
+INSTALL
+  Windows: run PARTIKL-<version>-Windows-Setup.exe. The plugin goes to C:\Program Files\Common Files\VST3.
+           If SmartScreen warns about an unknown publisher, choose "More info" -> "Run anyway".
+  macOS:   open PARTIKL-<version>-macOS.pkg. The plugin goes to /Library/Audio/Plug-Ins/VST3.
+           If macOS blocks it, right-click the .pkg and choose Open, or allow it in
+           System Settings -> Privacy & Security.
+  Then open your DAW and rescan plugins. PARTIKL is a VST3 effect.
+
+ACTIVATE
+  The first time you open PARTIKL, paste the license key from your Gumroad receipt and click ACTIVATE.
+  Activation needs the internet once; after that PARTIKL works offline. One key activates up to 3 computers.
+  Lost your key? It is in your Gumroad library: https://app.gumroad.com/library
+  Until PARTIKL is activated, audio passes through it untouched.
+
+PRESETS
+  Documents/Soundkiller/PARTIKL/Presets/Factory  - factory presets
+  Documents/Soundkiller/PARTIKL/Presets/User     - presets you save
+
+UNINSTALL
+  Windows: Settings -> Apps -> PARTIKL (VST3) -> Uninstall.
+  macOS:   delete /Library/Audio/Plug-Ins/VST3/PARTIKL.vst3.
+  Your presets in Documents are kept.
+
+SUPPORT
+  Contact Soundkiller through the PARTIKL page on Gumroad.
+
+See EULA.txt for the license agreement and THIRD_PARTY_NOTICES.txt for third-party credits.

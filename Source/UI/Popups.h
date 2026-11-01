@@ -1,8 +1,11 @@
+// PARTIKL - Spectral Harmonic Tuner
+// Copyright (c) 2026 Rafael Olivencia (Soundkiller). All rights reserved.
 #pragma once
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "Theme.h"
 #include "Controls.h"
 #include "../PresetManager.h"
+#include "../License/License.h"
 
 #ifndef JucePlugin_VersionString
  #define JucePlugin_VersionString "dev"
@@ -348,7 +351,7 @@ private:
 class AboutPanel : public juce::Component
 {
 public:
-    explicit AboutPanel (PopupHost& h) : host (h) { setSize (380 + 2 * PanelUI::M, 286 + 2 * PanelUI::M); }
+    explicit AboutPanel (PopupHost& h) : host (h) { setSize (380 + 2 * PanelUI::M, 330 + 2 * PanelUI::M); }
 
     void paint (juce::Graphics& g) override
     {
@@ -379,11 +382,22 @@ public:
         g.drawFittedText ("PARTIKL is a spectral harmonic tuner: every partial of the signal is measured and pulled onto the chord or scale you choose, "
                           "then widened with spread, a chord-locked grain shimmer and an echo.",
                           Rectangle<int> ((int) r.getX() + 28, (int) r.getY() + 170, (int) r.getWidth() - 56, 46), Justification::centred, 3);
+        const auto lic = License::current();
+        g.setColour (lic.key.isNotEmpty() ? Theme::specHigh.withAlpha (0.85f) : Theme::warn);
+        g.setFont (Theme::font (11.0f, true));
+        g.drawText (lic.key.isNotEmpty() ? "Licensed to " + (lic.email.isNotEmpty() ? lic.email : String ("this computer"))
+                                         : String ("Not activated"),
+                    Rectangle<float> (r.getX(), r.getY() + 224.0f, r.getWidth(), 16.0f), Justification::centred);
+
         g.setColour (Theme::faint);
         g.setFont (Theme::font (10.0f));
-        g.drawText (String ("VST3  -  JUCE ") + SystemStats::getJUCEVersion().fromFirstOccurrenceOf ("JUCE v", false, false) + "  -  (c) " + String (Time::getCurrentTime().getYear()) + " Soundkiller",
+        g.drawText (CharPointer_UTF8 ("\xc2\xa9 2026 Rafael Olivencia (Soundkiller). All rights reserved."),
+                    Rectangle<float> (r.getX(), r.getBottom() - 78.0f, r.getWidth(), 14.0f), Justification::centred);
+        g.drawText (String (CharPointer_UTF8 ("VST3  \xc2\xb7  JUCE ")) + SystemStats::getJUCEVersion().fromFirstOccurrenceOf ("JUCE v", false, false),
+                    Rectangle<float> (r.getX(), r.getBottom() - 64.0f, r.getWidth(), 14.0f), Justification::centred);
+        g.drawText ("Poppins typeface by The Poppins Project Authors, SIL Open Font License 1.1",
                     Rectangle<float> (r.getX(), r.getBottom() - 50.0f, r.getWidth(), 14.0f), Justification::centred);
-        g.drawText ("Poppins typeface by Indian Type Foundry, SIL Open Font License",
+        g.drawText ("VST is a registered trademark of Steinberg Media Technologies GmbH",
                     Rectangle<float> (r.getX(), r.getBottom() - 36.0f, r.getWidth(), 14.0f), Justification::centred);
         g.setColour (Theme::faint.withAlpha (0.8f));
         g.setFont (Theme::font (9.0f));

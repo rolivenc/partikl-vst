@@ -1,3 +1,5 @@
+// PARTIKL - Spectral Harmonic Tuner
+// Copyright (c) 2026 Rafael Olivencia (Soundkiller). All rights reserved.
 #include "PluginEditor.h"
 #include <cstring>
 
@@ -122,7 +124,13 @@ EditorContent::EditorContent (PartiklAudioProcessor& p)
 
     addChildComponent (dock);
     tagHint (dock, "KEY / CHORD - pick the root note (keys or arrows) and a scale family; the < > on the selected row steps through its scale / chord extensions (either order). Close with the arrow or the KEY / CHORD button.");
-    addChildComponent (host);          // last = on top
+    addChildComponent (host);
+    if (! License::isActivated())
+    {
+        activation = std::make_unique<ActivationOverlay>();
+        activation->onActivated = [this] { activation.reset(); repaint(); };
+        addAndMakeVisible (*activation);           // last = on top of everything
+    }
     addMouseListener (this, true);
 
     ParamWatch::suppressFor (1500);                      // restoring the project state is not DAW automation
@@ -228,6 +236,7 @@ void EditorContent::resized()
 
     host.setBounds (0, 0, W, getHeight());
     dock.setBounds (strip);
+    if (activation) activation->setBounds (getLocalBounds());
     updateAdvancedVisibility();
 }
 

@@ -1,3 +1,5 @@
+// PARTIKL - Spectral Harmonic Tuner
+// Copyright (c) 2026 Rafael Olivencia (Soundkiller). All rights reserved.
 #include "SpectralEngine.h"
 
 namespace
