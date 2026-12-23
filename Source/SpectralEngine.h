@@ -6,6 +6,7 @@
 #include <array>
 #include <memory>
 #include "HarmonicTuning.h"
+#include "RealFFT.h"
 
 struct EngineParams
 {
@@ -67,7 +68,7 @@ public:
     void setGrainSeed (int seed) { grainRng.setSeed (seed); }
 
     void setParams (const EngineParams& p) noexcept { params = p; }
-    void setPublishVisualData (bool shouldPublish) noexcept { publishViz = shouldPublish; }
+    void setPublishVisualData (bool shouldPublish) noexcept { publishViz.store (shouldPublish, std::memory_order_relaxed); }
 
     /** Returns the main (dry + tuned) signal. The shimmer grains come out separately via getGrainOutput()
         (valid right after processSample) so the processor can feed them to the delay. */
@@ -102,6 +103,7 @@ public:
 
 private:
     void processFrame() noexcept;
+    void overlapAdd (float* ring) noexcept;   // fftData -> windowed into a ring buffer at rp
     void rebuildWindow();
     void rebuildBandMask (float lowHz, float highHz) noexcept;
 
@@ -115,18 +117,17 @@ private:
     double sampleRate = 44100.0;
     int sizeIndex = 2, size = 2048, hop = 512;
     int wp = 0, rp = 0, hopCount = 0;
-    float ifftScale = 1.0f;
-    bool publishViz = false;
+    std::atomic<bool> publishViz { false };
     EngineParams params;
 
-    std::array<std::unique_ptr<juce::dsp::FFT>, numSizes> ffts;
-    float inRing[maxSize] {}, olaBuf[maxSize] {}, olaGrain[maxSize] {}, window[maxSize] {};
+    std::array<std::unique_ptr<RealFFT>, numSizes> ffts;
+    float inRing[maxSize] {}, olaBuf[maxSize] {}, olaGrain[maxSize] {}, window[maxSize] {}, synthWindow[maxSize] {};
     float grainOut = 0.0f;
     float Gre[maxBins] {}, Gim[maxBins] {};
     float fftData[2 * maxSize] {};
 
     float Xre[maxBins] {}, Xim[maxBins] {}, Yre[maxBins] {}, Yim[maxBins] {};
-    float mask[maxBins] {}, trueBin[maxBins] {}, energy[maxBins] {}, lastPhase[maxBins] {};
+    float mask[maxBins] {}, trueBin[maxBins] {}, phase[maxBins] {}, energy[maxBins] {}, lastPhase[maxBins] {};
     float acc[maxBins] {}, wt[maxBins] {}, anchorBest[maxBins] {};
     int   anchorNote[maxBins] {};
     float cumAll[maxBins + 2] {}, cumW[maxBins + 2] {};

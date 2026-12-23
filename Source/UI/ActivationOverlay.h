@@ -81,9 +81,11 @@ public:
             c.setVisible (u.isNotEmpty());
             addChildComponent (c);
         };
-        link (buyLink, "BUY PARTIKL", LicenseConfig::storeUrl);
         link (findLink, "FIND MY KEY", LicenseConfig::libraryUrl);
     }
+
+    // true while this window is talking to Gumroad or showing its own "thank you"
+    bool isWorking() const noexcept { return busy || succeeded; }
 
     void paint (juce::Graphics& g) override
     {
@@ -136,9 +138,7 @@ public:
         pasteBtn.setBounds (card.getCentreX() - 128, y, 92, 30);
         activateBtn.setBounds (card.getCentreX() - 28, y, 156, 30); y += 30 + 8;
         statusR = { card.getX() + 24, y, cw - 48, 30 };            y += 30 + 8;
-        buyLink.setBounds (card.getCentreX() - 130, y, 120, 16);
-        findLink.setBounds (card.getCentreX() + 10, y, 120, 16);
-        if (! buyLink.isVisible()) findLink.setBounds (card.getCentreX() - 60, y, 120, 16);
+        findLink.setBounds (card.getCentreX() - 60, y, 120, 16);
         y += 16;
         noteR = { card.getX(), y, cw, 14 };
     }
@@ -194,6 +194,7 @@ private:
     void finished (const License::Outcome& out)
     {
         busy = false;
+        succeeded = out.ok;
         keyField.setReadOnly (out.ok);
         setStatus (out.message, ! out.ok);
         activateBtn.repaint(); pasteBtn.repaint();
@@ -206,10 +207,10 @@ private:
     }
 
     juce::TextEditor keyField;
-    ClickArea pasteBtn, activateBtn, buyLink, findLink;
+    ClickArea pasteBtn, activateBtn, findLink;
     std::unique_ptr<ActivationJob> job;
     juce::Rectangle<int> card, logoR, titleR, bodyR, statusR, noteR;
     int lineY = 0;
     juce::String status;
-    bool statusIsError = false, busy = false;
+    bool statusIsError = false, busy = false, succeeded = false;
 };

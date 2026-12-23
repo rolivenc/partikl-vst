@@ -55,6 +55,7 @@ public:
     bool isBusesLayoutSupported (const BusesLayout&) const override;
     using AudioProcessor::processBlock;
     void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    void processBlockBypassed (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
 
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
@@ -88,6 +89,9 @@ public:
     // Visual data comes from channel 0's engine
     const SpectralEngine& getVisualEngine() const noexcept { return engines[0]; }
 
+    // the spectrum data is only worth calculating while somebody can see it
+    void setEditorOpen (bool open) noexcept { engines[0].setPublishVisualData (open); }
+
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
     static constexpr int stateVersion = 2;     // 2 = inverted Focus + regrouped chord table
     static void migrateState (juce::ValueTree& state);
@@ -103,13 +107,19 @@ private:
     int reportedLatency() const noexcept;
     bool delayWasOn = false, lastZl = true;
     double bpm = 120.0;
-    juce::SmoothedValue<float> outGain;
+    juce::SmoothedValue<float> outGain, mixAmt, echoAmt, feedAmt;    // smoothed, so automating them never clicks
+
+    // the last inputs, so a bypassed plugin still plays with the latency the host was told about (Hi-Quality mode)
+    static constexpr int historySize = 2 * SpectralEngine::maxSize;   // power of two, longer than the largest latency
+    std::array<std::array<float, (size_t) historySize>, 2> history {};
+    int historyPos = 0;
+    void rememberInput (const juce::AudioBuffer<float>&) noexcept;
 
     std::atomic<float> *pDepth, *pRange, *pFocus, *pSpread, *pEnv, *pTone, *pRing, *pGrain, *pGrainSize, *pGrainDens, *pGrainPitch,
                        *pKey, *pChord, *pCustom, *pCustomNotes, *pWindow, *pQuality, *pLow, *pHigh, *pMix, *pOut,
                        *pDTime, *pDSync, *pDDiv, *pDFb, *pDTone, *pDWidth, *pDMix, *pDFeed;
-    std::atomic<int> pendingLatency { 0 };
     std::atomic<int> eventFlags { 0 };           // set on the audio thread, written to the log from handleAsyncUpdate
+    int blocksWithoutLicence = 0;
     int silentIn = 0, stuckOut = 0;              // DC watchdog counters (audio thread)
     float prevOutL = 0.0f;
     std::atomic<float> dbgEngine { 0.0f }, dbgDuck { 0.0f }, dbgDuckGain { 0.0f }, dbgDelay { 0.0f }, dbgOut { 0.0f };   // snapshot taken when the watchdog fires

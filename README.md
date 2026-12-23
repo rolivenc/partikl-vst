@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Rafael Olivencia (Soundkiller). All rights reserved. Proprietary - see `LICENSE`.
 
-**Spectral Harmonic Tuner** by Soundkiller. v1.0.0 (first release) - PARTIKL branding, Poppins type, refined knobs, grouped
+**Spectral Harmonic Tuner** by Soundkiller. v1.0.1 (see CHANGELOG.md) - PARTIKL branding, Poppins type, refined knobs, grouped
 layout with a collapsible Advanced panel, and a **Zero Latency** mode (default) next to the **Hi-Quality** mode.
 
 PARTIKL measures the true frequency of every partial in the signal and pulls it onto the nearest tone of the
@@ -77,7 +77,10 @@ A standalone app is built too (`--target PARTIKL_Standalone`).
 `.github/workflows/build.yml` builds the VST3 for Windows, macOS and Linux and runs the DSP tests.
 
 ## Tests
-`cmake --build build --target PartiklTests`, then run the produced `PartiklTests` executable: bit-exact bypass,
+Whole plugin (lock screen, bypass, latency, automation): build `PartiklPluginTests` and run it with a scratch home folder,
+`HOME=$(mktemp -d) ./PartiklPluginTests` (it refuses to run where a real licence exists).
+
+DSP and licence logic: `cmake --build build --target PartiklTests`, then run the produced `PartiklTests` executable: bit-exact bypass,
 every chord/scale in all 12 keys, octave-band level, depth, spread, range, focus, envelope, ring, band bypass, grains, delay,
 fuzzing, plus the zero-latency path (0-sample bit-exact bypass, chord capture, out-of-band untouched, dry-tone removal)
 at all four window sizes.
@@ -93,7 +96,7 @@ into the plugin as binary data. Poppins © Indian Type Foundry, SIL Open Font Li
 * Adding chords: append an entry to `chordTable` in `Source/HarmonicTuning.h` (a bitmask of semitones, e.g. `bits(0,4,7)`).
 
 ## Licensing (Gumroad, one-time activation)
-* `Source/License/LicenseConfig.h` holds the Gumroad **product ID** and store URL - fill these in before a release
+* `Source/License/LicenseConfig.h` holds the Gumroad **product ID** - fill it in before a release
   build (Gumroad product -> "Generate a unique license key per sale" shows the ID). Max computers per key: 3.
 * First launch shows the activation screen; audio passes through untouched until a key is activated.
 * Activation = one online check (`POST api.gumroad.com/v2/licenses/verify`): first without counting, then counting
@@ -101,6 +104,9 @@ into the plugin as binary data. Poppins © Indian Type Foundry, SIL Open Font Li
 * On success a signed `license.xml`, bound to this computer, is written to
   `~/Library/Application Support/Soundkiller/PARTIKL/` (macOS), `%APPDATA%\Soundkiller\PARTIKL\` (Windows),
   `~/.config/Soundkiller/PARTIKL/` (Linux). PARTIKL never goes online again. Delete that file to test activation again.
+* Copies modified to run without a licence show a friendly notice once per DAW session with a link to the YouTube channel
+  (`UI/PirateNotice.h`, decided by `License::looksModified()`). It never locks anything or touches the audio. Links are in
+  `LicenseConfig.h`. Copies that simply aren't activated yet show the normal activation screen instead.
 * To move a buyer to a new computer, reset their key's uses on Gumroad (or tell them to use a spare slot).
 * Linux builds need libcurl (`libcurl4-openssl-dev`) for the activation request.
 

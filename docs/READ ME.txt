@@ -5,8 +5,9 @@ INSTALL
   Windows: run PARTIKL-<version>-Windows-Setup.exe. The plugin goes to C:\Program Files\Common Files\VST3.
            If SmartScreen warns about an unknown publisher, choose "More info" -> "Run anyway".
   macOS:   open PARTIKL-<version>-macOS.pkg. The plugin goes to /Library/Audio/Plug-Ins/VST3.
-           If macOS blocks it, right-click the .pkg and choose Open, or allow it in
-           System Settings -> Privacy & Security.
+           If macOS blocks it, close the warning, then open System Settings -> Privacy & Security,
+           scroll down and click "Open Anyway". (On older macOS you can also right-click the .pkg -> Open.)
+  Updating: close your DAW and run the new installer over the old version. Your activation and presets are kept.
   Then open your DAW and rescan plugins. PARTIKL is a VST3 effect.
 
 ACTIVATE

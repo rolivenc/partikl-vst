@@ -15,10 +15,13 @@ class StereoDelay
 public:
     struct Params { float timeMs = 375.0f, feedback = 0.4f, tone = -0.3f, width = 0.5f; };
 
-    void prepare (double sr, float maxSeconds = 2.5f)
+    static constexpr float maxTimeMs = 6000.0f;          // 1/1 down to 40 bpm
+    static constexpr float maxWidthOffset = 0.12f;       // the right side runs up to 12% longer
+
+    void prepare (double sr)
     {
         sampleRate = sr;
-        size = (int) (sr * (double) maxSeconds) + 8;
+        size = (int) (sr * (double) (maxTimeMs * 0.001f * (1.0f + maxWidthOffset))) + 8;
         bufL.assign ((size_t) size, 0.0f);
         bufR.assign ((size_t) size, 0.0f);
         timeSlew = 1.0f - std::exp (-1.0f / (0.06f * (float) sr));
@@ -40,7 +43,9 @@ public:
         params.feedback = std::min (0.95f, std::max (0.0f, p.feedback));
         params.width = std::min (1.0f, std::max (0.0f, p.width));
         params.tone = std::min (1.0f, std::max (-1.0f, p.tone));
-        targetTime = std::min (std::max (p.timeMs, 1.0f), 2400.0f) * 0.001f * (float) sampleRate;
+        float ms = std::isfinite (p.timeMs) ? std::max (p.timeMs, 1.0f) : 1.0f;
+        while (ms > maxTimeMs) ms *= 0.5f;                // too long for the buffer: half the note, so it stays on the beat
+        targetTime = ms * 0.001f * (float) sampleRate;
         const float fc = params.tone < 0.0f ? 20000.0f * std::pow (10.0f, params.tone * 1.7f)
                                             : 20.0f * std::pow (10.0f, params.tone * 2.2f);
         coeff = 1.0f - std::exp (-6.2831853f * std::min (fc, 0.45f * (float) sampleRate) / (float) sampleRate);
@@ -51,7 +56,7 @@ public:
     inline void process (float inL, float inR, float& outL, float& outR) noexcept
     {
         curTime += (targetTime - curTime) * timeSlew;
-        const float tL = curTime, tR = curTime * (1.0f + 0.12f * params.width);
+        const float tL = curTime, tR = curTime * (1.0f + maxWidthOffset * params.width);
         const float dL = read (bufL, tL), dR = read (bufR, tR);
 
         float fL = (1.0f - params.width) * dL + params.width * dR;

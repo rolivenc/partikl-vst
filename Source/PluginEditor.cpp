@@ -128,7 +128,7 @@ EditorContent::EditorContent (PartiklAudioProcessor& p)
     if (! License::isActivated())
     {
         activation = std::make_unique<ActivationOverlay>();
-        activation->onActivated = [this] { activation.reset(); repaint(); };
+        activation->onActivated = [this] { auto done = std::move (activation); repaint(); };
         addAndMakeVisible (*activation);           // last = on top of everything
     }
     addMouseListener (this, true);
@@ -141,6 +141,18 @@ EditorContent::EditorContent (PartiklAudioProcessor& p)
     updateSyncVisibility();
     startTimerHz (15);
     timerCallback();
+    showPirateNoticeIfNeeded();
+}
+
+void EditorContent::showPirateNoticeIfNeeded()
+{
+    static std::atomic<bool> shownThisSession { false };
+    if (activation || pirateNotice || shownThisSession.load() || ! License::looksModified()) return;
+    shownThisSession = true;
+    pirateNotice = std::make_unique<PirateNotice>();
+    pirateNotice->onClose = [this] { auto done = std::move (pirateNotice); repaint(); };
+    addAndMakeVisible (*pirateNotice);
+    pirateNotice->setBounds (getLocalBounds());
 }
 
 void EditorContent::setAdvancedOpen (bool open)
@@ -237,6 +249,7 @@ void EditorContent::resized()
     host.setBounds (0, 0, W, getHeight());
     dock.setBounds (strip);
     if (activation) activation->setBounds (getLocalBounds());
+    if (pirateNotice) pirateNotice->setBounds (getLocalBounds());
     updateAdvancedVisibility();
 }
 
@@ -350,6 +363,9 @@ void EditorContent::timerCallback()
     if (++tickCount % 4 == 0)                     // labels refresh at ~4 Hz
     {
         refreshLabels();
+        if (activation && ! activation->isWorking() && tickCount % 16 == 0 && License::recheck())
+            activation->onActivated();                // activated from another PARTIKL window or DAW: unlock this one too
+        if (tickCount % 64 == 0) showPirateNoticeIfNeeded();
         if ((proc.apvts.getRawParameterValue (ParamID::dSync)->load() > 0.5f) != lastSync) updateSyncVisibility();
     }
 
@@ -549,6 +565,7 @@ void EditorContent::paint (Graphics& g)
 PartiklAudioProcessorEditor::PartiklAudioProcessorEditor (PartiklAudioProcessor& p)
     : AudioProcessorEditor (&p), proc (p), content (p)
 {
+    p.setEditorOpen (true);
     addAndMakeVisible (content);
     content.onScale = [this] (float s) { applyScale (s); };
     content.onSizeChanged = [this] { applyScale (scale); };

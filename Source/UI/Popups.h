@@ -351,7 +351,30 @@ private:
 class AboutPanel : public juce::Component
 {
 public:
-    explicit AboutPanel (PopupHost& h) : host (h) { setSize (380 + 2 * PanelUI::M, 330 + 2 * PanelUI::M); }
+    explicit AboutPanel (PopupHost& h) : host (h), modified (License::looksModified())
+    {
+        // genuine copies get the tutorial, modified ones the channel
+        const juce::String text (modified ? "VISIT MY YOUTUBE CHANNEL" : "WATCH THE PARTIKL TUTORIAL");
+        const juce::String url (modified ? LicenseConfig::channelUrl : LicenseConfig::tutorialUrl);
+        videoLink.painter = [text] (juce::Graphics& g, juce::Rectangle<float> b, bool hov)
+        {
+            g.setColour (juce::Colours::white.withAlpha (hov ? 0.12f : 0.05f));
+            g.fillRoundedRectangle (b.reduced (0.5f), Theme::rCtl);
+            g.setColour (Theme::specMid.withAlpha (hov ? 1.0f : 0.6f));
+            g.drawRoundedRectangle (b.reduced (0.5f), Theme::rCtl, 1.0f);
+            juce::Path play; const float cy = b.getCentreY(), px = b.getX() + 16.0f;
+            play.addTriangle (px, cy - 4.5f, px, cy + 4.5f, px + 7.5f, cy);
+            g.setColour (hov ? juce::Colours::white : Theme::specMid.brighter (0.3f));
+            g.fillPath (play);
+            g.setColour (hov ? juce::Colours::white : Theme::text);
+            Theme::drawSpaced (g, text, b.withTrimmedLeft (18.0f), juce::Justification::centred, 1.4f, Theme::font (9.0f, true));
+        };
+        videoLink.onClick = [url] { juce::URL (url).launchInDefaultBrowser(); };
+        addAndMakeVisible (videoLink);
+        setSize (380 + 2 * PanelUI::M, 364 + 2 * PanelUI::M);
+    }
+
+    void resized() override { videoLink.setBounds (getWidth() / 2 - 115, PanelUI::M + 248, 230, 26); }
 
     void paint (juce::Graphics& g) override
     {
@@ -383,10 +406,11 @@ public:
                           "then widened with spread, a chord-locked grain shimmer and an echo.",
                           Rectangle<int> ((int) r.getX() + 28, (int) r.getY() + 170, (int) r.getWidth() - 56, 46), Justification::centred, 3);
         const auto lic = License::current();
-        g.setColour (lic.key.isNotEmpty() ? Theme::specHigh.withAlpha (0.85f) : Theme::warn);
+        const bool licensed = lic.key.isNotEmpty() && ! modified;
+        g.setColour (licensed ? Theme::specHigh.withAlpha (0.85f) : Theme::warn);
         g.setFont (Theme::font (11.0f, true));
-        g.drawText (lic.key.isNotEmpty() ? "Licensed to " + (lic.email.isNotEmpty() ? lic.email : String ("this computer"))
-                                         : String ("Not activated"),
+        g.drawText (licensed ? "Licensed to " + (lic.email.isNotEmpty() ? lic.email : String ("this computer"))
+                                         : String (modified ? "Unofficial copy" : "Not activated"),
                     Rectangle<float> (r.getX(), r.getY() + 224.0f, r.getWidth(), 16.0f), Justification::centred);
 
         g.setColour (Theme::faint);
@@ -408,4 +432,6 @@ public:
 
 private:
     PopupHost& host;
+    const bool modified;
+    ClickArea videoLink;
 };

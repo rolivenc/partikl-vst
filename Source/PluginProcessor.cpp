@@ -117,7 +117,6 @@ PartiklAudioProcessor::PartiklAudioProcessor()
     apvts.state.setProperty ("stateVer", stateVersion, nullptr);
     License::load();                               // reads the licence file once per process
 
-    engines[0].setPublishVisualData (true);
     engines[0].setGrainSeed (0x1111);
     engines[1].setGrainSeed (0x2222);          // decorrelated shimmer = natural stereo width
     setLatencySamples (reportedLatency());
@@ -161,7 +160,7 @@ EngineParams PartiklAudioProcessor::readParams() const
     return e;
 }
 
-void PartiklAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
+void PartiklAudioProcessor::prepareToPlay (double sampleRate, int)
 {
     {
         // Hosts (FL Studio around a render) can call this while the audio thread is still inside processBlock.
@@ -180,14 +179,17 @@ void PartiklAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
         prevOutL = 0.0f;
         outGain.reset (sampleRate, 0.03);
         outGain.setCurrentAndTargetValue (Decibels::decibelsToGain (pOut->load()));
+        for (auto* s : { &mixAmt, &echoAmt, &feedAmt }) s->reset (sampleRate, 0.02);
+        mixAmt.setCurrentAndTargetValue (pMix->load() * 0.01f);
+        echoAmt.setCurrentAndTargetValue (pDMix->load() * 0.01f);
+        feedAmt.setCurrentAndTargetValue (pDFeed->load() * 0.01f);
+        for (auto& h : history) h.fill (0.0f);
+        historyPos = 0;
     }
-    logEvent ("prepareToPlay  sr=" + String (sampleRate) + "  block=" + String (samplesPerBlock)
-              + "  offline=" + String (isNonRealtime() ? "yes" : "no")
-              + "  quality=" + String (pQuality->load() > 0.5f ? "HQ" : "ZL") + "  window=" + String (SpectralEngine::sizes[jlimit (0, 3, (int) pWindow->load())]));
     setLatencySamples (reportedLatency());       // outside the lock: the host may call straight back in
 }
 
-void PartiklAudioProcessor::releaseResources() { logEvent ("releaseResources"); }
+void PartiklAudioProcessor::releaseResources() {}
 
 void PartiklAudioProcessor::handleAsyncUpdate()
 {
@@ -199,10 +201,10 @@ void PartiklAudioProcessor::handleAsyncUpdate()
                   + "  delay=" + String (dbgDelay.load(), 4)
                   + "  |  depth=" + String (pDepth->load(), 1) + "  mix=" + String (pMix->load(), 1) + "  low=" + String (pLow->load(), 0) + "  high=" + String (pHigh->load(), 0)
                   + "  echo=" + String (pDMix->load(), 1) + "  shimmer=" + String (pGrain->load(), 1) + "  ring=" + String (pRing->load(), 1));
-    setLatencySamples (pendingLatency.load());
+    setLatencySamples (reportedLatency());
 }
 
-// Small text log (Documents/Soundkiller/PARTIKL/partikl-log.txt) so a host-specific problem can be traced. Never called on the audio thread.
+// Small text log (Documents/Soundkiller/PARTIKL/partikl-log.txt) written only when a safety reset fires. Never called on the audio thread.
 void PartiklAudioProcessor::logEvent (const String& text)
 {
     const auto f = File::getSpecialLocation (File::userDocumentsDirectory).getChildFile ("Soundkiller").getChildFile ("PARTIKL").getChildFile ("partikl-log.txt");
@@ -224,12 +226,10 @@ void PartiklAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
         for (auto& e : engines) e.setWindowSizeIndex (wi);
         for (auto& d : duck) d.reset();
     }
-    if (reportedLatency() != getLatencySamples())
-    {
-        pendingLatency.store (reportedLatency());
-        triggerAsyncUpdate();
-    }
+    if (reportedLatency() != getLatencySamples()) triggerAsyncUpdate();
+    rememberInput (buffer);
     if (! License::isActivated()) return;           // not activated yet: audio passes through untouched
+    License::noteProcessing (blocksWithoutLicence);
 
     const auto params = readParams();
     const bool zl = params.zeroLatency;
@@ -252,8 +252,10 @@ void PartiklAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
     dp.width    = pDWidth->load() * 0.01f;
     delay.setParams (dp);
 
-    const float dMix = pDMix->load() * 0.01f, feed = pDFeed->load() * 0.01f, mixAmt = pMix->load() * 0.01f;
-    const bool delayOn = dMix > 0.001f;
+    mixAmt.setTargetValue (pMix->load() * 0.01f);
+    echoAmt.setTargetValue (pDMix->load() * 0.01f);
+    feedAmt.setTargetValue (pDFeed->load() * 0.01f);
+    const bool delayOn = echoAmt.getTargetValue() > 0.001f || echoAmt.isSmoothing();     // fade out before switching off
     if (! delayOn && delayWasOn) { delay.reset(); delayWasOn = false; }
     if (delayOn) delayWasOn = true;
 
@@ -267,6 +269,7 @@ void PartiklAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
     const int watchdogLimit = (int) (0.25 * (getSampleRate() > 1000.0 ? getSampleRate() : 44100.0));   // 250 ms
     for (int i = 0; i < numSamples; ++i)
     {
+        const float mixNow = mixAmt.getNextValue(), echoNow = echoAmt.getNextValue(), feedNow = feedAmt.getNextValue();
         const float rawL = L[i], rawR = R ? R[i] : 0.0f;
         const float dryL = std::isfinite (rawL) ? rawL : 0.0f, dryR = std::isfinite (rawR) ? rawR : 0.0f;
         float mL = engines[0].processSample (dryL);
@@ -281,17 +284,17 @@ void PartiklAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
             const float dk = duckGain.getNextValue();
             const float mid = duck[0].midBand (dryL);
             dkV = dk; midV = mid;
-            mL = dryL + mixAmt * (mL - dk * mid);
-            mR = R ? dryR + mixAmt * (mR - dk * duck[1].midBand (dryR)) : mL;
+            mL = dryL + mixNow * (mL - dk * mid);
+            mR = R ? dryR + mixNow * (mR - dk * duck[1].midBand (dryR)) : mL;
         }
 
         // Mix already acts on the tuned layer inside the engine; here it also scales the shimmer grains
-        float oL = mL + mixAmt * gL, oR = mR + mixAmt * gR;
+        float oL = mL + mixNow * gL, oR = mR + mixNow * gR;
         if (delayOn)
         {
             float dl, dr;
-            delay.process (mixAmt * gL + feed * mL, mixAmt * gR + feed * mR, dl, dr);
-            oL += dMix * dl; oR += dMix * dr;
+            delay.process (mixNow * gL + feedNow * mL, mixNow * gR + feedNow * mR, dl, dr);
+            oL += echoNow * dl; oR += echoNow * dr;
             dlyV = dl;
         }
         const float g = outGain.getNextValue();
@@ -319,6 +322,35 @@ void PartiklAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
         duckGain.setCurrentAndTargetValue (0.0f);
         eventFlags.fetch_or (bitsToLog);
         triggerAsyncUpdate();
+    }
+}
+
+void PartiklAudioProcessor::rememberInput (const AudioBuffer<float>& buffer) noexcept
+{
+    const int numCh = jmin (buffer.getNumChannels(), (int) history.size()), n = buffer.getNumSamples();
+    for (int ch = 0; ch < numCh; ++ch)
+    {
+        const float* in = buffer.getReadPointer (ch);
+        for (int i = 0; i < n; ++i) history[(size_t) ch][(size_t) ((historyPos + i) & (historySize - 1))] = in[i];
+    }
+    historyPos = (historyPos + n) & (historySize - 1);
+}
+
+// Bypassed by the host: the untouched input, delayed by the reported latency so the track stays in time
+void PartiklAudioProcessor::processBlockBypassed (AudioBuffer<float>& buffer, MidiBuffer&)
+{
+    const int latency = reportedLatency(), n = buffer.getNumSamples();
+    const int numCh = jmin (buffer.getNumChannels(), (int) history.size());
+    for (int i = 0; i < n; ++i)
+    {
+        for (int ch = 0; ch < numCh; ++ch)
+        {
+            auto& h = history[(size_t) ch];
+            float* d = buffer.getWritePointer (ch);
+            h[(size_t) historyPos] = d[i];
+            d[i] = h[(size_t) ((historyPos - latency) & (historySize - 1))];
+        }
+        historyPos = (historyPos + 1) & (historySize - 1);
     }
 }
 

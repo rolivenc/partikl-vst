@@ -2,6 +2,8 @@
 // Copyright (c) 2026 Rafael Olivencia (Soundkiller). All rights reserved.
 #include <juce_dsp/juce_dsp.h>
 #include "../Source/SpectralEngine.h"
+#include "../Source/RealFFT.h"
+#include "../Source/FastMath.h"
 #include "../Source/StereoDelay.h"
 #include "../Source/ZeroLatencyPath.h"
 #include "../Source/License/LicenseCore.h"
@@ -89,6 +91,37 @@ int main()
     std::vector<float> noise (len);
     for (auto& v : noise) v = (rnd.nextFloat() * 2.0f - 1.0f) * 0.3f;
     auto sine = [&] (double hz) { std::vector<float> s (len); for (size_t i = 0; i < len; ++i) s[i] = 0.5f * (float) std::sin (6.283185307 * hz * (double) i / sr); return s; };
+
+    std::printf ("\n=== fast maths ===\n");
+    for (int order = 9; order <= 12; ++order)
+    {   // the FFT used by the engine must match JUCE's own, bin for bin
+        const int N = 1 << order;
+        std::vector<float> a ((size_t) N * 2, 0.0f), b; for (int i = 0; i < N; ++i) a[(size_t) i] = noise[(size_t) i] + 0.1f; b = a;
+        juce::dsp::FFT ref (order); RealFFT fast (order);
+        ref.performRealOnlyForwardTransform (a.data(), true); fast.forward (b.data());
+        double err = 0, peak = 0; for (int i = 0; i < N + 2; ++i) { err = std::max (err, (double) std::abs (a[(size_t) i] - b[(size_t) i])); peak = std::max (peak, (double) std::abs (a[(size_t) i])); }
+        fast.inverse (b.data()); double trip = 0; for (int i = 0; i < N; ++i) trip = std::max (trip, (double) std::abs (b[(size_t) i] - noise[(size_t) i] - 0.1f));
+        CHECK (err < peak * 2.0e-6 && trip < 1.0e-6, "FFT %d matches JUCE's (max diff %.1e of peak), round trip %.1e", N, err / peak, trip);
+    }
+    {
+        double eAtan = 0, eWrap = 0;
+        for (int i = 0; i < 400000; ++i)
+        {
+            const float x = rnd.nextFloat() * 2 - 1, y = rnd.nextFloat() * 2 - 1, p = (rnd.nextFloat() * 2 - 1) * 4000.0f;
+            eAtan = std::max (eAtan, (double) std::abs (fastmath::atan2 (y, x) - std::atan2 (y, x)));
+            eWrap = std::max (eWrap, (double) std::abs (std::remainder (fastmath::wrapPhase (p) - p, 6.283185307179586)));
+        }
+        CHECK (eAtan < 1.0e-6 && fastmath::atan2 (0, 0) == 0.0f && eWrap < 2.0e-3, "atan2 within %.1e rad, phase wrap within %.1e rad", eAtan, eWrap);
+        double eSin = 0, eCos = 0, eRatio = 0;
+        for (int i = -10000; i <= 10000; ++i)
+        {
+            const float x = 3.1415925f * (float) i / 10000.0f, c = 0.01f * (float) i;
+            eSin = std::max (eSin, std::abs ((double) fastmath::sinWrapped (x) - std::sin ((double) x)));
+            eCos = std::max (eCos, std::abs ((double) fastmath::cosWrapped (x) - std::cos ((double) x)));
+            eRatio = std::max (eRatio, std::abs ((double) fastmath::centsToRatio (c) - std::exp2 ((double) c / 1200.0)));
+        }
+        CHECK (eSin < 5.0e-7 && eCos < 5.0e-7 && eRatio < 1.0e-6, "sin within %.1e, cos within %.1e, cents ratio within %.1e", eSin, eCos, eRatio);
+    }
 
     for (int si = 0; si < 4; ++si)
     {
@@ -211,6 +244,34 @@ int main()
             pn.grainAmount = 1.0f; e.setParams (pn); e.reset(); const double r1 = rms (run (e, noise), len - 24000, len);
             CHECK (r1 < r0 * 2.0 && r1 > r0 * 0.7, "grain layer at 100%% keeps level sane (rms x%.2f)", r1 / r0);
         }
+        { // 1.0.1: ring left over from a chord must fade while another chord is selected, not wait and come back
+            auto p = base(); p.depth = 1.0f; p.ring = 0.8f; p.customOn = true; p.lowCutHz = 50;
+            const int cMajor = (1 << 0) | (1 << 4) | (1 << 7), fSharpMajor = (1 << 6) | (1 << 10) | (1 << 1);
+            p.customMask = cMajor; e.setParams (p); e.reset();
+            const auto playing = run (e, sine (261.63));
+            const std::vector<float> silence ((size_t) (sr * 20), 0.0f), half ((size_t) (sr * 0.5), 0.0f);
+            p.customMask = fSharpMajor; e.setParams (p); run (e, silence);
+            p.customMask = cMajor; e.setParams (p);
+            const auto back = run (e, half);
+            CHECK (rms (back, 0, back.size()) < 1.0e-3 * rms (playing, len - 24000, len), "ring: chord A -> B -> A after 20 s of silence stays silent (rms %.6f, was playing at %.3f)",
+                   rms (back, 0, back.size()), rms (playing, len - 24000, len));
+        }
+        { // 1.0.1: grains must not pile up while the input is silent and then fire together
+            auto p = base(); p.depth = 0.0f; p.lowCutHz = 40; p.grainMode = 4; p.grainAmount = 1.0f; p.grainDensity = 120; p.grainSizeMs = 120;
+            const auto grainStart = [&] (double silentSeconds)
+            {
+                double sum = 0;                                        // average of several runs: grains are random
+                for (int t = 0; t < 12; ++t)
+                {
+                    e.setGrainSeed (100 + t); e.setParams (p); e.reset();
+                    for (int i = 0; i < (int) (silentSeconds * sr); ++i) e.processSample (0.0f);
+                    for (int i = 0; i < 24000; ++i) { e.processSample (0.5f * (float) std::sin (6.283185307 * 220.0 * i / sr)); const double g = e.getGrainOutput(); sum += g * g; }
+                }
+                return std::sqrt (sum);
+            };
+            const double fresh = grainStart (0.0), after = grainStart (20.0);
+            CHECK (after < fresh * 1.35, "grains: 20 s of silence doesn't cause a burst when sound returns (level x%.2f)", after / fresh);
+        }
         { // cut outside
             std::vector<float> hum = sine (50);
             auto p = base(); p.lowCutHz = 300; p.cutOutside = true; e.setParams (p); e.reset(); auto o1 = run (e, hum);
@@ -298,6 +359,21 @@ int main()
         for (size_t i = 0; i < L2.size(); ++i) { float in = i == 0 ? 1.0f : 0.0f; d.process (in, 0.0f, L2[i], R2[i]); }
         double eR = 0; for (size_t i = 8000; i < 20000; ++i) eR += (double) R2[i] * R2[i];
         CHECK (eR > 1.0e-4, "delay: width 100%% ping-pongs energy into the other channel (R energy %.4f)", eR);
+        // 1.0.1: long synced notes at slow tempos (1/1 at 70 bpm = 3429 ms) must arrive in time, on both sides
+        for (double bpm : { 140.0, 90.0, 70.0, 45.0 })
+        {
+            StereoDelay s; s.prepare (sr); StereoDelay::Params q; q.timeMs = (float) (240000.0 / bpm); q.feedback = 0; q.tone = 0; q.width = 0.5f; s.setParams (q); s.reset();
+            float ml = 0, mr = 0; double tl = 0, tr = 0;
+            for (int i = 0; i < (int) (sr * 7); ++i) { float ol, orr; const float in = i == 0 ? 1.0f : 0.0f; s.process (in, in, ol, orr);
+                if (std::abs (ol) > ml) { ml = std::abs (ol); tl = i * 1000.0 / sr; } if (std::abs (orr) > mr) { mr = std::abs (orr); tr = i * 1000.0 / sr; } }
+            CHECK (std::abs (tl - q.timeMs) < 2.0 && std::abs (tr - q.timeMs * 1.06) < 2.0, "delay: 1/1 at %.0f bpm = %.0f ms -> L %.0f, R %.0f ms (width offset 6%%)", bpm, q.timeMs, tl, tr);
+        }
+        { // slower than the buffer can hold: drop to half the note, so it stays on the grid
+            StereoDelay s; s.prepare (sr); StereoDelay::Params q; q.timeMs = 240000.0f / 25.0f; q.feedback = 0; q.tone = 0; q.width = 0; s.setParams (q); s.reset();
+            float ml = 0; double tl = 0;
+            for (int i = 0; i < (int) (sr * 7); ++i) { float ol, orr; s.process (i == 0 ? 1.0f : 0.0f, 0, ol, orr); if (std::abs (ol) > ml) { ml = std::abs (ol); tl = i * 1000.0 / sr; } }
+            CHECK (std::abs (tl - 4800.0) < 2.0, "delay: 1/1 at 25 bpm (9600 ms) falls back to 1/2 (%.0f ms, expect 4800)", tl);
+        }
         // tone: low-pass in the feedback path darkens repeats
         auto hfRatio = [&] (float tone) {
             StereoDelay dd; dd.prepare (sr); StereoDelay::Params q; q.timeMs = 50; q.feedback = 0.8f; q.tone = tone; q.width = 0; dd.setParams (q); dd.reset();
@@ -334,6 +410,44 @@ int main()
         const auto bad = evaluate (reply (R"({"success":false,"message":"That license does not exist for the provided product."})"), true);
         CHECK (! bad.ok && bad.message.contains ("wasn't found"), "licence: unknown key gives a friendly message");
         CHECK (! evaluate (juce::var(), true).ok, "licence: empty reply refused");
+
+        // pirate notice: a genuine licence always proves itself, a made-up one never does
+        CHECK (selfCheck(), "licence: self-check passes in an untouched build");
+        const auto genuine = fromXml (toXml (r, m), m);
+        CHECK (genuine.has_value() && proves (*genuine, m), "licence: a genuine licence file proves itself");
+        CHECK (! proves (Record {}, m) && ! proves (r, m) && ! proves (*genuine, "other-machine"), "licence: empty, unsigned or foreign licences don't");
+
+        // 1.0.1: a failed activation must never cost the buyer one of their 3 computers
+        struct FakeGumroad
+        {
+            int uses = 0; bool dropCountReply = false, dropCountRequest = false, offlineAfterDrop = false; bool offline = false;
+            juce::var post (bool increment, juce::String& err)
+            {
+                if (offline) { err = "offline"; return {}; }
+                if (increment && dropCountRequest) { err = "offline"; dropCountRequest = false; offline = offlineAfterDrop; return {}; }
+                if (increment) ++uses;
+                if (increment && dropCountReply) { err = "offline"; dropCountReply = false; offline = offlineAfterDrop; return {}; }
+                return juce::JSON::parse (R"({"success":true,"uses":)" + juce::String (uses) + R"(,"purchase":{"email":"a@b.c"}})");
+            }
+        };
+        const auto tmp = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("partikl-licence-test");
+        const auto activate = [&] (FakeGumroad& g, const juce::File& dir) { return runActivation (r.key, m, dir, [&g] (bool inc, juce::String& e) { return g.post (inc, e); }); };
+        const auto saved = [&] (const juce::File& dir) { return fromXml (dir.getChildFile ("license.xml").loadFileAsString(), m).has_value(); };
+
+        { tmp.deleteRecursively(); FakeGumroad g; const auto o = activate (g, tmp);
+          CHECK (proves (o.record, m), "licence: a fresh activation proves itself right away");
+          CHECK (o.ok && g.uses == 1 && saved (tmp) && tmp.getNumberOfChildFiles (juce::File::findFiles) == 1, "licence: normal activation counts once and leaves only the licence file"); }
+        { tmp.deleteRecursively(); tmp.replaceWithText ("a file where the folder should be"); FakeGumroad g; const auto o = activate (g, tmp);
+          CHECK (! o.ok && g.uses == 0, "licence: a folder that can't be written is refused BEFORE counting (uses %d)", g.uses); tmp.deleteFile(); }
+        { tmp.deleteRecursively(); FakeGumroad g; g.dropCountReply = true; const auto o = activate (g, tmp);
+          CHECK (o.ok && g.uses == 1 && saved (tmp), "licence: counted but the reply got lost -> still activates (uses %d)", g.uses); }
+        { tmp.deleteRecursively(); FakeGumroad g; g.uses = 2; g.dropCountReply = true; g.offlineAfterDrop = true; const auto a = activate (g, tmp); g.offline = false; const auto o = activate (g, tmp);
+          CHECK (! a.ok && o.ok && g.uses == 3 && saved (tmp), "licence: internet drops after counting the 3rd computer -> trying again works and isn't counted twice (uses %d)", g.uses); }
+        { tmp.deleteRecursively(); FakeGumroad g; g.dropCountRequest = true; const auto a = activate (g, tmp); const auto o = activate (g, tmp);
+          CHECK (! a.ok && o.ok && g.uses == 1, "licence: a count that never reached Gumroad is counted on the next try (uses %d)", g.uses); }
+        { tmp.deleteRecursively(); FakeGumroad g; g.uses = 3; const auto o = activate (g, tmp);
+          CHECK (! o.ok && g.uses == 3 && ! saved (tmp), "licence: a 4th computer is still refused"); }
+        tmp.deleteRecursively();
     }
     std::printf ("\n%s (%d failure%s)\n", failures ? "TESTS FAILED" : "ALL TESTS PASSED", failures, failures == 1 ? "" : "s");
     return failures ? 1 : 0;

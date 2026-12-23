@@ -1,6 +1,7 @@
 // PARTIKL - Spectral Harmonic Tuner
 // Copyright (c) 2026 Rafael Olivencia (Soundkiller). All rights reserved.
 #include "SpectralEngine.h"
+#include "FastMath.h"
 
 namespace
 {
@@ -8,7 +9,7 @@ namespace
     constexpr float pi     = 3.14159265358979323846f;
     constexpr float halfPi = 1.57079632679489661923f;
 
-    inline float wrapPhase (float x) noexcept { return x - twoPi * std::round (x * (1.0f / twoPi)); }
+    using fastmath::wrapPhase;
 
     inline float smoothstep (float e0, float e1, float x) noexcept
     {
@@ -25,8 +26,9 @@ namespace
     {
         const int first = (int) std::floor (f) - 1;
         const float d0 = (float) first - f;                    // in (-2, -1]
-        const float c0 = std::cos (ph - pi * d0), s0 = std::sin (ph - pi * d0);
-        const float sinPiD0 = std::sin (pi * d0);
+        const float rot = wrapPhase (ph - pi * d0);
+        const float c0 = fastmath::cosWrapped (rot), s0 = fastmath::sinWrapped (rot);
+        const float sinPiD0 = fastmath::cosWrapped (pi * (d0 + 1.5f));     // = sin (pi d0)
         const float A = a0 * sinPiD0 * (1.0f / pi);
         float sign = 1.0f;
         for (int i = 0; i < 4; ++i, sign = -sign)
@@ -55,7 +57,7 @@ constexpr int SpectralEngine::sizes[];
 SpectralEngine::SpectralEngine()
 {
     for (int i = 0; i < numSizes; ++i)
-        ffts[(size_t) i] = std::make_unique<juce::dsp::FFT> (9 + i);   // 2^9 = 512 ... 2^12 = 4096
+        ffts[(size_t) i] = std::make_unique<RealFFT> (9 + i);   // 2^9 = 512 ... 2^12 = 4096
 
     for (auto& v : vizOffset) v.store (0.0f);
     for (auto& v : vizLevel)  v.store (-120.0f);
@@ -86,7 +88,8 @@ void SpectralEngine::rebuildWindow()
 
     // sum of w^2 over `overlap` hops = overlap * 0.375 for a Hann window.
     // (JUCE's inverse FFT already divides by N - verified by the bit-exact round-trip test.)
-    ifftScale = 1.0f / ((float) overlap * 0.375f);
+    const float ifftScale = 1.0f / ((float) overlap * 0.375f);
+    for (int n = 0; n < size; ++n) synthWindow[n] = window[n] * ifftScale;
 
     const int half = size / 2;
     for (int k = 0; k <= half; ++k)
@@ -158,12 +161,11 @@ void SpectralEngine::processFrame() noexcept
     const float devToBins = (float) N / (twoPi * (float) hop);     // = overlap / 2pi
 
     // ---- analysis ----------------------------------------------------------
-    for (int n = 0; n < N; ++n)
-        fftData[n] = inRing[(wp + n) & (N - 1)] * window[n];
-    for (int n = N; n < 2 * N; ++n)
-        fftData[n] = 0.0f;
+    const int untilWrap = N - wp;
+    for (int n = 0; n < untilWrap; ++n) fftData[n] = inRing[wp + n] * window[n];
+    for (int n = untilWrap; n < N; ++n) fftData[n] = inRing[n - untilWrap] * window[n];
 
-    ffts[(size_t) sizeIndex]->performRealOnlyForwardTransform (fftData, true);
+    ffts[(size_t) sizeIndex]->forward (fftData);
 
     cumAll[0] = 0.0f;
     for (int k = 0; k <= half; ++k)
@@ -171,8 +173,8 @@ void SpectralEngine::processFrame() noexcept
         Xre[k] = fftData[2 * k];
         Xim[k] = fftData[2 * k + 1];
         energy[k] = Xre[k] * Xre[k] + Xim[k] * Xim[k];
-        cumAll[k + 1] = cumAll[k] + energy[k];
     }
+    for (int k = 0; k <= half; ++k) phase[k] = fastmath::atan2 (Xim[k], Xre[k]);
 
     // ---- settings snapshot -------------------------------------------------
     ht::TuningSettings ts;
@@ -194,6 +196,9 @@ void SpectralEngine::processFrame() noexcept
     const bool  needLines = depth > 0.0f || grainAmt > 0.0f;
     const float outsideKeep = params.cutOutside ? 0.0f : 1.0f;
     const bool  zl = params.zeroLatency;
+    const float ringTau = params.ring < 0.01f ? 0.0f : 0.05f + 2.5f * params.ring * params.ring;
+    const float ringDecay = ringTau > 0.0f ? std::exp (-(float) hop / ((float) sampleRate * ringTau)) : 0.0f;
+    bool lineUpdated[maxLines] = {};                               // notes whose ring level was refreshed in this frame
 
     const float lowHz  = juce::jlimit (20.0f, 20000.0f, params.lowCutHz);
     const float highHz = juce::jlimit (lowHz, 20000.0f, params.highCutHz);
@@ -202,7 +207,9 @@ void SpectralEngine::processFrame() noexcept
 
     const size_t nb = (size_t) half + 1;
     std::fill_n (Yre, nb, 0.0f);  std::fill_n (Yim, nb, 0.0f);
-    std::fill_n (Gre, nb, 0.0f);  std::fill_n (Gim, nb, 0.0f);
+    if (grainAmt > 0.0f) { std::fill_n (Gre, nb, 0.0f);  std::fill_n (Gim, nb, 0.0f); }
+    if (focus > 0.0f)
+        for (int k = 0; k <= half; ++k) cumAll[k + 1] = cumAll[k] + energy[k];
     std::fill_n (acc, nb, 0.0f);  std::fill_n (wt, nb, 0.0f);
     std::fill_n (anchorBest, nb, 0.0f);
     std::fill_n (anchorNote, nb, -1);
@@ -213,9 +220,8 @@ void SpectralEngine::processFrame() noexcept
     cumW[1] = 0.0f;
     for (int k = 1; k < half; ++k)
     {
-        const float re = Xre[k], im = Xim[k];
         const float e = energy[k];
-        const float ph = std::atan2 (im, re);
+        const float ph = phase[k];
 
         float d = ph - lastPhase[k] - (float) k * expct;
         lastPhase[k] = ph;
@@ -248,7 +254,7 @@ void SpectralEngine::processFrame() noexcept
             eW = e * m * m * w;
             if (eW > 0.0f)
             {
-                const int jn = juce::jlimit (1, half - 1, (int) std::lround (noteBinOf (nearestNote)));
+                const int jn = juce::jlimit (1, half - 1, (int) (noteBinOf (nearestNote) + 0.5f));
                 acc[jn] += eW;
                 if (eW > anchorBest[jn]) { anchorBest[jn] = eW; anchorNote[jn] = nearestNote; }
             }
@@ -273,7 +279,7 @@ void SpectralEngine::processFrame() noexcept
             if (fHz > 0.5f * (float) sampleRate) break;
 
             const float bin = noteBinOf (n);
-            const int anchor = juce::jlimit (1, half - 1, (int) std::lround (bin));
+            const int anchor = juce::jlimit (1, half - 1, (int) (bin + 0.5f));
             const bool collides = (anchor == lastAnchor);           // two lines in one FFT bin (small windows)
             if (collides && anchorNote[anchor] != n) continue;      // keep the line that captured the most energy
             lastAnchor = anchor;
@@ -304,9 +310,6 @@ void SpectralEngine::processFrame() noexcept
         const int   V = spread >= 0.5f ? voicesPerLine : 1;
         const float voiceNorm = 1.0f / std::sqrt ((float) V);
         const float tone = params.toneDbPerOct;
-        const float ringTau = params.ring < 0.01f ? 0.0f : 0.05f + 2.5f * params.ring * params.ring;
-        const float decay = ringTau > 0.0f ? std::exp (-(float) hop / ((float) sampleRate * ringTau)) : 0.0f;
-
         const float toneExp = tone * (1.0f / 6.0206f);
 
         float lineAmp[maxLines] = {};
@@ -317,8 +320,9 @@ void SpectralEngine::processFrame() noexcept
             const float E = (1.0f - envAmt) * L.acc + envAmt * envScale * L.env;
             const float M = std::sqrt (E / 1.5f);              // 1.5 = energy of a Hann main lobe
 
-            float amp = juce::jmax (M, ampState[L.note] * decay);
+            float amp = juce::jmax (M, ampState[L.note] * ringDecay);
             ampState[L.note] = amp;
+            lineUpdated[L.note] = true;
             lineAmp[i] = amp;
             if (amp < 1.0e-9f || depth <= 0.0f) continue;
             if (zl) amp *= mask[L.anchor];                       // zero-latency: the band limit is applied to the tuned layer itself
@@ -333,9 +337,9 @@ void SpectralEngine::processFrame() noexcept
                 if (V > 1)
                 {
                     lfoPhase[idx] = wrapPhase (lfoPhase[idx] + lfoInc[idx]);
-                    off = spread * (voiceRand[idx] * 0.7f + 0.3f * std::sin (lfoPhase[idx]));
+                    off = spread * (voiceRand[idx] * 0.7f + 0.3f * fastmath::sinWrapped (lfoPhase[idx]));
                 }
-                const float f = L.bin * std::exp2 (off * (1.0f / 1200.0f));
+                const float f = L.bin * fastmath::centsToRatio (off);
                 voicePhase[idx] = wrapPhase (voicePhase[idx] + expct * f);
 
                 addPartial (Yre, Yim, half, f, amp, voicePhase[idx]);
@@ -355,10 +359,10 @@ void SpectralEngine::processFrame() noexcept
             while (spawnAcc >= 1.0f)
             {
                 spawnAcc -= 1.0f;
-                if (total < 1.0e-9f) break;
+                if (total < 1.0e-9f) { spawnAcc = 0.0f; break; }        // silent: drop the backlog, or it all fires when sound returns
                 int slot = -1;
                 for (int g = 0; g < maxGrains; ++g) if (! grains[g].active) { slot = g; break; }
-                if (slot < 0) break;
+                if (slot < 0) { spawnAcc = 0.0f; break; }
 
                 float r = grainRng.nextFloat() * total;
                 int li = 0;
@@ -410,6 +414,10 @@ void SpectralEngine::processFrame() noexcept
         }
     }
 
+    // notes outside the current chord keep fading, so an old chord's ring can't come back when it is selected again
+    for (int n = 0; n < maxLines; ++n)
+        if (! lineUpdated[n]) ampState[n] *= ringDecay;
+
     // ---- combine with the untouched bins (equal power), global mix ---------------
     if (zl)
     {
@@ -434,7 +442,7 @@ void SpectralEngine::processFrame() noexcept
     fftData[2 * half + 1] = 0.0f;
 
     // ---- visual data ---------------------------------------------------------
-    if (publishViz)
+    if (publishViz.load (std::memory_order_relaxed))
     {
         const float refMag = (float) N * 0.25f;
         const float invRef = 1.0f / refMag;
@@ -448,10 +456,8 @@ void SpectralEngine::processFrame() noexcept
     }
 
     // ---- inverse + overlap-add -------------------------------------------------
-    ffts[(size_t) sizeIndex]->performRealOnlyInverseTransform (fftData);
-
-    for (int n = 0; n < N; ++n)
-        olaBuf[(rp + n) & (N - 1)] += fftData[n] * window[n] * ifftScale;
+    ffts[(size_t) sizeIndex]->inverse (fftData);
+    overlapAdd (olaBuf);
 
     // ---- grains: their own inverse transform / overlap-add, so they can be routed to the delay ----
     if (grainFrameActive)
@@ -459,9 +465,14 @@ void SpectralEngine::processFrame() noexcept
         for (int k = 0; k <= half; ++k) { fftData[2 * k] = Gre[k]; fftData[2 * k + 1] = Gim[k]; }
         fftData[1] = 0.0f;
         fftData[2 * half + 1] = 0.0f;
-        for (int n = 2 * (half + 1); n < 2 * N; ++n) fftData[n] = 0.0f;
-        ffts[(size_t) sizeIndex]->performRealOnlyInverseTransform (fftData);
-        for (int n = 0; n < N; ++n)
-            olaGrain[(rp + n) & (N - 1)] += fftData[n] * window[n] * ifftScale;
+        ffts[(size_t) sizeIndex]->inverse (fftData);
+        overlapAdd (olaGrain);
     }
+}
+
+void SpectralEngine::overlapAdd (float* ring) noexcept
+{
+    const int untilWrap = size - rp;
+    for (int n = 0; n < untilWrap; ++n)    ring[rp + n] += fftData[n] * synthWindow[n];
+    for (int n = untilWrap; n < size; ++n) ring[n - untilWrap] += fftData[n] * synthWindow[n];
 }

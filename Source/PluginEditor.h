@@ -11,6 +11,7 @@
 #include "UI/Visuals.h"
 #include "UI/SpectrumView.h"
 #include "UI/ActivationOverlay.h"
+#include "UI/PirateNotice.h"
 
 //==============================================================================
 // All GUI lives in this fixed-width (720 px) layer; the editor scales it with a transform for the size menu.
@@ -102,6 +103,8 @@ private:
 
     PopupHost host;
     KeyChordDock dock;                          // KEY / CHORD, docked over the texture strip
+    void showPirateNoticeIfNeeded();
+    std::unique_ptr<PirateNotice> pirateNotice;      // friendly, once per DAW session, modified copies only
     std::unique_ptr<ActivationOverlay> activation;   // covers everything until the licence is activated
 
     juce::Image bg, advBg;
@@ -119,6 +122,7 @@ class PartiklAudioProcessorEditor : public juce::AudioProcessorEditor
 {
 public:
     explicit PartiklAudioProcessorEditor (PartiklAudioProcessor&);
+    ~PartiklAudioProcessorEditor() override { proc.setEditorOpen (false); }
     void resized() override {}
    #ifdef HT_TESTING
     EditorContent& debugContent() { return content; }
