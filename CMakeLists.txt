@@ -28,6 +28,7 @@ set_target_properties(PartiklAssets PROPERTIES POSITION_INDEPENDENT_CODE ON)
 if(NOT APPLE)
     add_library(partikl_pffft STATIC Source/ThirdParty/pffft/src/pffft.c Source/ThirdParty/pffft/src/pffft_common.c)
     target_include_directories(partikl_pffft PRIVATE Source/ThirdParty/pffft/include Source/ThirdParty/pffft/include/pffft Source/ThirdParty/pffft/src)
+    target_compile_definitions(partikl_pffft PUBLIC PFFFT_STATIC_DEFINE)      # Windows: built in, not a separate DLL
     set_target_properties(partikl_pffft PROPERTIES POSITION_INDEPENDENT_CODE ON C_VISIBILITY_PRESET hidden)
     target_compile_options(partikl_pffft PRIVATE $<IF:$<C_COMPILER_ID:MSVC>,/w,-w>)
     set(PARTIKL_FFT_LIB partikl_pffft)
