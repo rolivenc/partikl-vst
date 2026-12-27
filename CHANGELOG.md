@@ -3,6 +3,7 @@
 ## 1.0.1
 **Sound**
 - Ring: notes from an earlier chord no longer come back when you switch to that chord again.
+- Sounds that start or stop abruptly (like a plain sine) no longer trigger a burst of chord notes.
 - Shimmer: no more burst of grains when sound returns after silence (2048 / 4096 windows with high Density).
 - Echo: synced echoes stay on the beat at slow tempos (1/1 now works down to 40 BPM; below that it uses half the note).
 - Mix, Echo and Feed no longer click when automated.

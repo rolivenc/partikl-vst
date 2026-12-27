@@ -152,6 +152,77 @@ void SpectralEngine::reset()
     wp = rp = hopCount = 0;
 }
 
+/*  A sound that starts or stops dead (no fade) puts a step inside the frame. Its click spreads over EVERY bin, and tuning those
+    bins turns the click into a burst of the whole chord. To tell click from sound, the frame is measured again with the
+    cut faded out: bins that collapse only held the click (keep -> 0, they are left untuned), bins that hold their level
+    are real sound (keep = 1). The comparison is relative to the whole frame, so noisy hits, which lose the same amount
+    everywhere, are still tuned. Returns false (and costs next to nothing) when there is no silence in the frame.   */
+bool SpectralEngine::findCutSplatter() noexcept
+{
+    constexpr float silence = 1.0e-5f;                 // -100 dBFS
+    constexpr int minRun = 32;                         // shorter runs are just zero crossings
+    const int N = size, half = N / 2, fade = N / 4;
+
+    // edgeGain = distance to the nearest silent stretch, in samples (0 inside it)
+    bool any = false, all = true;
+    int run = 0;
+    float dist = (float) N;
+    for (int n = 0; n < N; ++n)
+    {
+        dist += 1.0f;
+        if (std::abs (inRing[(wp + n) & (N - 1)]) < silence)
+        {
+            if (++run == minRun) { any = true; for (int j = n - minRun + 1; j < n; ++j) edgeGain[j] = 0.0f; }
+            if (run >= minRun) dist = 0.0f;
+        }
+        else { run = 0; all = false; }
+        edgeGain[n] = dist;
+    }
+    if (! any || all) return false;
+
+    dist = (float) N;
+    for (int n = N - 1; n >= 0; --n)
+    {
+        dist = juce::jmin (dist + 1.0f, edgeGain[n]);
+        const float g = dist >= (float) fade ? 1.0f : smoothstep (0.0f, (float) fade, dist);
+        fftData[n] = inRing[(wp + n) & (N - 1)] * window[n] * g;
+    }
+    ffts[(size_t) sizeIndex]->forward (fftData);
+
+    float total = 0.0f, faded = 0.0f;
+    for (int k = 0; k <= half; ++k)
+    {
+        const float e = fftData[2 * k] * fftData[2 * k] + fftData[2 * k + 1] * fftData[2 * k + 1];
+        edgeGain[k] = e;                               // reused: energy with the cut faded out
+        total += energy[k];  faded += e;
+    }
+    if (total < 1.0e-12f || faded < 1.0e-12f) return false;
+
+    const float norm = 4.0f * total / faded;            // up to 6 dB below the average drop still counts as sound
+    for (int k = 0; k <= half; ++k)
+    {
+        float a = 0.0f, b = 1.0e-20f;
+        for (int j = juce::jmax (0, k - 3); j <= juce::jmin (half, k + 3); ++j) { a += edgeGain[j]; b += energy[j]; }
+        keep[k] = juce::jmin (1.0f, norm * a / b);
+    }
+    return true;
+}
+
+// centre of the spectral peak that bin k belongs to
+float SpectralEngine::peakBin (int k) const noexcept
+{
+    const int half = size / 2;
+    int p = k;
+    for (int step = 0; step < 3; ++step)
+    {
+        if (p < half - 1 && energy[p + 1] > energy[p]) ++p;
+        else if (p > 1 && energy[p - 1] > energy[p]) --p;
+        else break;
+    }
+    const float l = std::sqrt (energy[p - 1]), c = std::sqrt (energy[p]), h = std::sqrt (energy[p + 1]);
+    return juce::jmax (0.5f, (float) p + (h - l) / (l + c + h + 1.0e-20f));
+}
+
 void SpectralEngine::processFrame() noexcept
 {
     const int N = size, half = N / 2;
@@ -175,6 +246,8 @@ void SpectralEngine::processFrame() noexcept
         energy[k] = Xre[k] * Xre[k] + Xim[k] * Xim[k];
     }
     for (int k = 0; k <= half; ++k) phase[k] = fastmath::atan2 (Xim[k], Xre[k]);
+
+    const bool cut = findCutSplatter();
 
     // ---- settings snapshot -------------------------------------------------
     ht::TuningSettings ts;
@@ -227,7 +300,8 @@ void SpectralEngine::processFrame() noexcept
         lastPhase[k] = ph;
         d = wrapPhase (d);
 
-        const float tb = juce::jmax (0.5f, (float) k + d * devToBins);
+        // the phase advance means nothing across a cut: read the pitch from the spectral peak instead
+        const float tb = cut ? peakBin (k) : juce::jmax (0.5f, (float) k + d * devToBins);
         trueBin[k] = tb;
 
         float eW = 0.0f;
@@ -249,6 +323,8 @@ void SpectralEngine::processFrame() noexcept
                 const float peak = smoothstep (1.0f, 4.0f, e / (local + 1.0e-20f));
                 w *= 1.0f + focus * (peak - 1.0f);
             }
+
+            if (cut) w *= keep[k];                                          // the click of a hard start / stop is not tuned
 
             wt[k] = w;
             eW = e * m * m * w;

@@ -272,6 +272,32 @@ int main()
             const double fresh = grainStart (0.0), after = grainStart (20.0);
             CHECK (after < fresh * 1.35, "grains: 20 s of silence doesn't cause a burst when sound returns (level x%.2f)", after / fresh);
         }
+        { // 1.0.1: a tone that starts / stops dead must not turn its click into a burst of the whole chord
+            const size_t from = 24007, to = 96061;
+            std::vector<float> cutSine (len, 0.0f);
+            for (size_t i = from; i < to; ++i) cutSine[i] = 0.5f * (float) std::cos (6.283185307 * 1000.0 * (double) (i - from) / sr);
+            auto p = base(); p.lowCutHz = 50; p.highCutHz = 12000; p.zeroLatency = true; e.setParams (p); e.reset();
+            const auto out = run (e, cutSine);
+            const auto burst = [&] (size_t start, size_t end)          // loudest moment of everything over 8 semitones away from the tone, dB re the tone
+            {
+                double worst = 0;
+                for (size_t t = start; t < end; t += 512)
+                {
+                    const auto m = spectrum (std::vector<float> (out.begin() + (long) t, out.begin() + (long) t + 4096), 12);
+                    worst = std::max (worst, bandEnergy (m, 40, 630) + bandEnergy (m, 1590, 16000));
+                }
+                const auto steady = spectrum (std::vector<float> (out.begin() + 60000, out.begin() + 60000 + 4096), 12);
+                return 10 * std::log10 (worst / bandEnergy (steady, 900, 1200) + 1.0e-12);
+            };
+            const double on = burst (from - 4096, from + (size_t) N + 1024), off = burst (to - 3072, to + (size_t) N);
+            CHECK (on < -30.0 && off < -30.0, "hard start / stop of a sine: other chord notes stay %.1f / %.1f dB below it (need < -30)", on, off);
+
+            std::vector<float> hits (len, 0.0f);                       // ...while noisy hits out of silence are still tuned
+            for (size_t h = 9000; h + 12000 < len; h += 12053) for (size_t i = 0; i < 9000; ++i) hits[h + i] = 2.0f * noise[h + i] * std::exp (-(float) i / 600.0f);
+            e.setParams (p); e.reset(); const auto tuned = run (e, hits);
+            const double d = 20 * std::log10 (rms (tuned, 0, len) / rms (hits, 0, len));
+            CHECK (d > -6.0, "short noise hits out of silence keep their tuned level (%+.1f dB)", d);
+        }
         { // cut outside
             std::vector<float> hum = sine (50);
             auto p = base(); p.lowCutHz = 300; p.cutOutside = true; e.setParams (p); e.reset(); auto o1 = run (e, hum);

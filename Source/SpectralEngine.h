@@ -105,6 +105,8 @@ private:
     void processFrame() noexcept;
     void overlapAdd (float* ring) noexcept;   // fftData -> windowed into a ring buffer at rp
     void rebuildWindow();
+    float peakBin (int k) const noexcept;
+    bool findCutSplatter() noexcept;          // audio cut in / out of silence inside this frame -> fills `keep`
     void rebuildBandMask (float lowHz, float highHz) noexcept;
 
     // MIDI note -> frequency / FFT bin tables (rebuilt with the window or sample rate), covering every note a bin can map to
@@ -130,6 +132,7 @@ private:
     float mask[maxBins] {}, trueBin[maxBins] {}, phase[maxBins] {}, energy[maxBins] {}, lastPhase[maxBins] {};
     float acc[maxBins] {}, wt[maxBins] {}, anchorBest[maxBins] {};
     int   anchorNote[maxBins] {};
+    float keep[maxBins] {}, edgeGain[maxSize] {};        // hard start / stop handling (see findCutSplatter)
     float cumAll[maxBins + 2] {}, cumW[maxBins + 2] {};
     int   loIdx[maxBins] {}, hiIdx[maxBins] {};          // +-1/4 octave smoothing window per bin
 
